@@ -21,11 +21,11 @@
 <p>A policy check answers whether a proposal fits the rules. It does not give anyone permission to act. These fictional report exports are for illustration only; nothing is sent or run.</p>
 <label for="sample">Choose a sample</label>
 <select id="sample">
-  <option value="clear">Report export: no findings</option>
+  <option value="clear">Report export: Fits the example rules</option>
   <option value="rejected">Report export: rejected</option>
   <option value="unavailable">Report export: result unavailable</option>
 </select>
-<output id="result" for="sample" aria-live="polite" aria-atomic="true">SAMPLE · Error: Validation unavailable — No usable result was available, so nothing can be concluded about the policy check.</output>
+<output id="result" for="sample" aria-live="polite" aria-atomic="true">SAMPLE · Error: Validation unavailable — The check returned no usable result.</output>
 </main>
 <script>
 "use strict";
@@ -39,7 +39,7 @@ const labels = new Map([
   ["clear", "SAMPLE · Fits the example rules. No permission to act. The fictional request named a report type the example allows."],
   ["rejected", "SAMPLE · Sample rejected — The fictional export requested a report that the example’s policy doesn’t allow."],
 ]);
-const unavailable = "SAMPLE · Error: Validation unavailable — No usable result was available, so nothing can be concluded about the policy check.";
+const unavailable = "SAMPLE · Error: Validation unavailable — The check returned no usable result.";
 
 function sampleLabel(raw) {
   try {
