@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 const html = readFileSync(new URL("offline-demo.html", import.meta.url), "utf8");
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const warning = "SAMPLE ONLY · No authorization granted · No execution available";
-const unavailable = "SAMPLE · Error: Validation unavailable";
+const unavailable = "SAMPLE · Error: Validation unavailable — No usable result was available, so nothing can be concluded about the policy check.";
 
 function viewer() {
   const output = { textContent: "" };
@@ -38,13 +38,13 @@ test("demo document forbids network connections and loads no external resources"
 
 test("picker replaces the previous result with explicit text for every sample", () => {
   const v = viewer();
-  assert.equal(v.output.textContent, "SAMPLE · No policy violations found (sample)");
+  assert.equal(v.output.textContent, "SAMPLE · No policy violations found (sample) — The fictional report export met the example’s checks. Nobody approved it.");
   v.select("unavailable");
   assert.equal(v.output.textContent, unavailable);
   v.select("rejected");
-  assert.equal(v.output.textContent, "SAMPLE · Sample rejected");
+  assert.equal(v.output.textContent, "SAMPLE · Sample rejected — The fictional export requested a report that the example’s policy doesn’t allow.");
   v.select("clear");
-  assert.equal(v.output.textContent, "SAMPLE · No policy violations found (sample)");
+  assert.equal(v.output.textContent, "SAMPLE · No policy violations found (sample) — The fictional report export met the example’s checks. Nobody approved it.");
   v.select("not-a-sample");
   assert.equal(v.output.textContent, unavailable);
 });
@@ -54,4 +54,9 @@ test("invalid, missing, or unrecognized sample data does not display a finding",
   for (const raw of [undefined, "{", "{}", "null", "[]", '{"status":"unknown"}', '{"status":null}', '{"status":"clear","extra":true}']) {
     assert.equal(context.sampleLabel(raw), unavailable);
   }
+});
+
+test("policy-check guidance and the no-result fallback are present before JavaScript runs", () => {
+  assert.match(html, /does not give anyone permission to act/);
+  assert.ok(html.includes(unavailable + "</output>"));
 });
