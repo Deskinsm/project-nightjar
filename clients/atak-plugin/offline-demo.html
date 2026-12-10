@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nightjar offline sample viewer</title>
+<style>
+  body { font: 1rem/1.5 system-ui, sans-serif; margin: 0; color: #172332; background: #f5f7fa; }
+  header { position: sticky; top: 0; padding: 1rem; background: #172332; color: white; }
+  main { max-width: 42rem; margin: 1.5rem auto; padding: 0 1rem; }
+  h1 { line-height: 1.2; }
+  select { font: inherit; max-width: 100%; padding: .4rem; }
+  output { display: block; margin-top: 1rem; padding: 1rem; border: 2px solid; background: white; }
+</style>
+</head>
+<body>
+<header><strong>SAMPLE ONLY · No authorization granted · No execution available</strong></header>
+<main>
+<h1>Offline sample viewer</h1>
+<p>Fictional examples only. This page does not connect to ATAK or any service.</p>
+<label for="sample">Choose a sample</label>
+<select id="sample">
+  <option value="clear">No findings</option>
+  <option value="rejected">Rejected</option>
+  <option value="unavailable">Unavailable</option>
+</select>
+<output id="result" for="sample" aria-live="polite" aria-atomic="true">SAMPLE · Error: Validation unavailable</output>
+</main>
+<script>
+"use strict";
+
+const samples = new Map([
+  ["clear", '{"status":"clear"}'],
+  ["rejected", '{"status":"rejected"}'],
+  ["unavailable", '{"status":null}'],
+]);
+const labels = new Map([
+  ["clear", "SAMPLE · No policy violations found (sample)"],
+  ["rejected", "SAMPLE · Sample rejected"],
+]);
+const unavailable = "SAMPLE · Error: Validation unavailable";
+
+function sampleLabel(raw) {
+  try {
+    const sample = JSON.parse(raw);
+    if (!sample || Object.keys(sample).length !== 1) return unavailable;
+    return labels.get(sample.status) ?? unavailable;
+  } catch {
+    return unavailable;
+  }
+}
+
+const picker = document.getElementById("sample");
+const result = document.getElementById("result");
+
+function renderSample() {
+  result.textContent = sampleLabel(samples.get(picker.value));
+}
+
+picker.addEventListener("change", renderSample);
+renderSample();
+</script>
+</body>
+</html>
