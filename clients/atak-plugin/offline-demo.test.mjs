@@ -38,13 +38,13 @@ test("demo document forbids network connections and loads no external resources"
 
 test("picker replaces the previous result with explicit text for every sample", () => {
   const v = viewer();
-  assert.equal(v.output.textContent, "SAMPLE · No policy violations found (sample) — The fictional report export met the example’s checks. Nobody approved it.");
+  assert.equal(v.output.textContent, "SAMPLE · Fits the example rules. No permission to act. The fictional request named a report type the example allows.");
   v.select("unavailable");
   assert.equal(v.output.textContent, unavailable);
   v.select("rejected");
   assert.equal(v.output.textContent, "SAMPLE · Sample rejected — The fictional export requested a report that the example’s policy doesn’t allow.");
   v.select("clear");
-  assert.equal(v.output.textContent, "SAMPLE · No policy violations found (sample) — The fictional report export met the example’s checks. Nobody approved it.");
+  assert.equal(v.output.textContent, "SAMPLE · Fits the example rules. No permission to act. The fictional request named a report type the example allows.");
   v.select("not-a-sample");
   assert.equal(v.output.textContent, unavailable);
 });
