@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Nightjar offline sample viewer</title>
+<title>Nightjar Observatory</title>
 <style>
   body { font: 1rem/1.5 system-ui, sans-serif; margin: 0; color: #172332; background: #f5f7fa; }
   header { position: sticky; top: 0; padding: 1rem; background: #172332; color: white; }
@@ -17,15 +17,15 @@
 <body>
 <header><strong>SAMPLE ONLY · No authorization granted · No execution available</strong></header>
 <main>
-<h1>Offline sample viewer</h1>
-<p>Fictional examples only. This page does not connect to ATAK or any service.</p>
+<h1>Nightjar Observatory</h1>
+<p>A policy check answers whether a proposal fits the rules. It does not give anyone permission to act. These fictional report exports are for illustration only; nothing is sent or run.</p>
 <label for="sample">Choose a sample</label>
 <select id="sample">
-  <option value="clear">No findings</option>
-  <option value="rejected">Rejected</option>
-  <option value="unavailable">Unavailable</option>
+  <option value="clear">Report export: no findings</option>
+  <option value="rejected">Report export: rejected</option>
+  <option value="unavailable">Report export: result unavailable</option>
 </select>
-<output id="result" for="sample" aria-live="polite" aria-atomic="true">SAMPLE · Error: Validation unavailable</output>
+<output id="result" for="sample" aria-live="polite" aria-atomic="true">SAMPLE · Error: Validation unavailable — No usable result was available, so nothing can be concluded about the policy check.</output>
 </main>
 <script>
 "use strict";
@@ -36,10 +36,10 @@ const samples = new Map([
   ["unavailable", '{"status":null}'],
 ]);
 const labels = new Map([
-  ["clear", "SAMPLE · No policy violations found (sample)"],
-  ["rejected", "SAMPLE · Sample rejected"],
+  ["clear", "SAMPLE · Fits the example rules. No permission to act. The fictional request named a report type the example allows."],
+  ["rejected", "SAMPLE · Sample rejected — The fictional export requested a report that the example’s policy doesn’t allow."],
 ]);
-const unavailable = "SAMPLE · Error: Validation unavailable";
+const unavailable = "SAMPLE · Error: Validation unavailable — No usable result was available, so nothing can be concluded about the policy check.";
 
 function sampleLabel(raw) {
   try {
