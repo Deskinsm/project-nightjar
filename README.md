@@ -1,8 +1,10 @@
-# Project Nightjar
+# Project Nightjar · Simulation only
 
 [![CI](https://github.com/Deskinsm/project-nightjar/actions/workflows/ci.yml/badge.svg)](https://github.com/Deskinsm/project-nightjar/actions/workflows/ci.yml)
 
-A safety-first architecture for AI-assisted drone mission planning and execution.
+Nightjar is a simulation-only research project about separating AI proposals from human authorization. It does not control physical aircraft.
+
+**Start with [Nightjar Observatory](clients/atak-plugin/offline-demo.html):** Download the HTML file and open it locally. It uses three fictional report-export examples to show why a policy result is not an approval. It never connects to a service or carries out a request.
 
 > **Constitution:** An intelligent planner may propose actions. Only deterministic policy and cryptographic human authorization may permit execution.
 
