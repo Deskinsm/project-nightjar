@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import json
 import sys
 import time
 from pathlib import Path
 
+import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
+import nightjar.mavsdk_executor as mav
 from nightjar.approval import build_approval_payload, sign_approval
 from nightjar.cli import load_mission, main
 from nightjar.executor import ExecutionResult
@@ -95,6 +98,7 @@ def test_mavsdk_successful_dispatch_and_replay_rejection(
     monkeypatch,
     tmp_path: Path,
     capsys,
+    ledger,
 ) -> None:
     mission_path = Path("missions/mavsdk_simulation_mission.json").resolve()
     approval, public_key, _ = create_mavsdk_authorization(tmp_path, mission_path)
@@ -131,6 +135,7 @@ def test_mavsdk_successful_dispatch_and_replay_rejection(
     )
     out = capsys.readouterr().out
     assert second == 4
+    assert json.loads(ledger.read_text())["details"]["reason_code"] == "approval_replay"
     assert "already been used" in out
 
 
@@ -138,6 +143,7 @@ def test_mavsdk_invalid_approval_does_not_consume(
     monkeypatch,
     tmp_path: Path,
     capsys,
+    ledger,
 ) -> None:
     mission_path = Path("missions/mavsdk_simulation_mission.json").resolve()
     approval, public_key, trusted = create_mavsdk_authorization(tmp_path, mission_path)
@@ -155,6 +161,7 @@ def test_mavsdk_invalid_approval_does_not_consume(
         nonce_db=nonce_db,
     )
     assert first == 4
+    assert json.loads(ledger.read_text())["details"]["reason_code"] == "approval_invalid"
     assert "signature is invalid" in capsys.readouterr().out
 
     # Nonce must still be available for the legitimate key.
@@ -183,6 +190,7 @@ def test_mavsdk_unsupported_action_does_not_consume_nonce(
     monkeypatch,
     tmp_path: Path,
     capsys,
+    ledger,
 ) -> None:
     # example_mission.json contains return_home, which MAVSDK rejects.
     mission_path = Path("missions/example_mission.json").resolve()
@@ -202,6 +210,7 @@ def test_mavsdk_unsupported_action_does_not_consume_nonce(
     )
     out = capsys.readouterr().out
     assert result == 4
+    assert json.loads(ledger.read_text())["details"]["reason_code"] == "unsupported_action"
     assert "does not support" in out.lower() or "return_home" in out
 
     # Nonce must remain unconsumed so a corrected mission can still use it
@@ -215,3 +224,41 @@ def test_mavsdk_unsupported_action_does_not_consume_nonce(
             ("u" * 32,),
         ).fetchone()[0]
     assert count == 0
+
+
+@pytest.mark.parametrize(
+    "error,code,reason",
+    [
+        (mav.HomeUnavailableError, 6, "home_unavailable"),
+        (mav.HomeMismatchError, 7, "home_mismatch"),
+        (mav.MavsdkPolicyRejectedError, 4, "mavsdk_policy_rejected"),
+        (mav.MavsdkExecutorError, 5, None),
+    ],
+)
+def test_mavsdk_refusals_distinct_from_execution_failure(
+    monkeypatch, tmp_path, ledger, error, code, reason
+):
+    mission = Path("missions/mavsdk_simulation_mission.json")
+    approval, key, _ = create_mavsdk_authorization(tmp_path, mission)
+
+    def fail(*args, **kwargs):
+        raise error("simulation test")
+
+    monkeypatch.setattr(mav.MavsdkExecutor, "execute", fail)
+    assert (
+        run_mavsdk_cli(
+            monkeypatch,
+            mission_path=mission,
+            approval_path=approval,
+            public_key_path=key,
+            nonce_db=tmp_path / "nonce.db",
+        )
+        == code
+    )
+    if reason is None:
+        assert not ledger.exists()
+    else:
+        details = json.loads(ledger.read_text())["details"]
+        assert details["reason_code"] == reason
+        assert details["exit_code"] == code
+        assert details["executor"] == "mavsdk"

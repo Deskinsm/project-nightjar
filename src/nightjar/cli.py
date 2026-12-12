@@ -11,10 +11,11 @@ from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from pydantic import ValidationError
 
 from nightjar.approval import ApprovalError, SignedApproval
+from nightjar.audit import write_rejection_best_effort
 from nightjar.authorization import verify_and_consume_approval
 from nightjar.executor import DryRunExecutor
 from nightjar.models import Mission
-from nightjar.policy import PolicyEngine, PolicyLimits
+from nightjar.policy import PolicyDecision, PolicyEngine, PolicyLimits
 from nightjar.replay import ApprovalReplayError, SQLiteNonceStore
 
 
@@ -39,18 +40,14 @@ def load_ed25519_public_key(path: Path) -> Ed25519PublicKey:
 
 def print_decision(
     mission: Mission,
-    policy_engine: PolicyEngine,
-) -> bool:
-    decision = policy_engine.evaluate(mission)
-
+    decision: PolicyDecision,
+) -> None:
     print(f"Mission: {mission.mission_id}")
     print(f"Description: {mission.description}")
     print(f"Policy decision: {'APPROVED' if decision.approved else 'REJECTED'}")
 
     for reason in decision.reasons:
         print(f"  - {reason}")
-
-    return decision.approved
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -122,17 +119,40 @@ def main() -> int:
     if args.command == "home":
         return _home_snapshot(args)
 
+    mission = None
+
+    def reject(code: int, reason: str, message: str) -> int:
+        write_rejection_best_effort(
+            mission=mission,
+            command=args.command,
+            executor=getattr(args, "executor", None),
+            reason_code=reason,
+            message=message,
+            exit_code=code,
+        )
+        return code
+
+    def reject_authorization(exc: Exception) -> int:
+        print(f"Execution blocked: {exc}")
+        if isinstance(exc, ApprovalReplayError):
+            return reject(4, "approval_replay", "Approval nonce has already been used.")
+        if isinstance(exc, sqlite3.Error):
+            return reject(4, "nonce_store_error", "Could not consume the approval nonce.")
+        return reject(4, "approval_invalid", str(exc))
+
     try:
         mission = load_mission(args.mission)
-    except (OSError, json.JSONDecodeError, ValidationError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValidationError) as exc:
         print(f"Mission could not be loaded: {exc}")
-        return 2
+        return reject(2, "mission_load_error", "Mission could not be loaded.")
 
     limits = PolicyLimits()
     policy_engine = PolicyEngine(limits)
 
-    if not print_decision(mission, policy_engine):
-        return 1
+    decision = policy_engine.evaluate(mission)
+    print_decision(mission, decision)
+    if not decision.approved:
+        return reject(1, "policy_violation", " | ".join(decision.reasons))
 
     if args.command == "validate":
         return 0
@@ -151,7 +171,7 @@ def main() -> int:
         sqlite3.Error,
     ) as exc:
         print(f"Authorization material could not be loaded: {exc}")
-        return 3
+        return reject(3, "authorization_load_error", "Authorization material could not be loaded.")
 
     if args.executor == "dry-run":
         try:
@@ -164,8 +184,7 @@ def main() -> int:
                 nonce_store=nonce_store,
             )
         except (ApprovalError, ApprovalReplayError, sqlite3.Error) as exc:
-            print(f"Execution blocked: {exc}")
-            return 4
+            return reject_authorization(exc)
 
         print("Signed approval verified and consumed.")
 
@@ -193,17 +212,21 @@ def main() -> int:
             )
             result = executor.execute(mission, approval=envelope)
         except (ApprovalError, ApprovalReplayError, sqlite3.Error) as exc:
-            print(f"Execution blocked: {exc}")
-            return 4
+            return reject_authorization(exc)
         except (UnsupportedMavsdkActionError, MavsdkPolicyRejectedError) as exc:
             print(f"Execution blocked: {exc}")
-            return 4
+            reason = (
+                "unsupported_action"
+                if isinstance(exc, UnsupportedMavsdkActionError)
+                else "mavsdk_policy_rejected"
+            )
+            return reject(4, reason, str(exc))
         except HomeUnavailableError as exc:
             print(f"Home unavailable: {exc}")
-            return 6
+            return reject(6, "home_unavailable", "Trusted home could not be obtained.")
         except HomeMismatchError as exc:
             print(f"Home mismatch: {exc}")
-            return 7
+            return reject(7, "home_mismatch", "Home verification failed.")
         except MavsdkExecutorError as exc:
             print(f"Execution failed: {exc}")
             return 5

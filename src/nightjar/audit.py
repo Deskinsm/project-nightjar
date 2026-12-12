@@ -8,6 +8,9 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from nightjar.models import Mission
+from nightjar.security import mission_sha256
+
 
 def default_audit_directory() -> Path:
     """Return Nightjar's absolute, platform-appropriate audit directory."""
@@ -34,6 +37,53 @@ def write_audit_record(
     vehicle can move: if Nightjar cannot record that a flight is starting, the
     flight must not start.
     """
+    return _append_record(
+        filename=f"{mission_id}.jsonl",
+        mission_id=mission_id,
+        event=event,
+        details=details,
+        log_directory=log_directory,
+    )
+
+
+def write_rejection_best_effort(
+    *,
+    mission: Mission | None,
+    command: str,
+    executor: str | None,
+    reason_code: str,
+    message: str,
+    exit_code: int,
+) -> None:
+    """A refusal is final even if hashing or appending the evidence fails."""
+    mission_id = mission.mission_id if mission is not None else None
+    try:
+        _append_record(
+            filename="rejections.jsonl",
+            mission_id=mission_id,
+            event="mission_rejected",
+            details={
+                "command": command,
+                "executor": executor,
+                "reason_code": reason_code,
+                "message": message,
+                "exit_code": exit_code,
+                "mission_sha256": mission_sha256(mission) if mission is not None else None,
+            },
+            log_directory=None,
+        )
+    except Exception as exc:  # noqa: BLE001 - never replace a denial with a logging failure
+        _emit_audit_fallback(mission_id=mission_id, event="mission_rejected", exc=exc)
+
+
+def _append_record(
+    *,
+    filename: str,
+    mission_id: UUID | None,
+    event: str,
+    details: dict[str, Any],
+    log_directory: Path | None,
+) -> Path:
     directory = (
         default_audit_directory() if log_directory is None else log_directory.expanduser().resolve()
     )
@@ -42,12 +92,12 @@ def write_audit_record(
     timestamp = datetime.now(timezone.utc)
     record = {
         "timestamp_utc": timestamp.isoformat(),
-        "mission_id": str(mission_id),
+        "mission_id": str(mission_id) if mission_id is not None else None,
         "event": event,
         "details": details,
     }
 
-    path = directory / f"{mission_id}.jsonl"
+    path = directory / filename
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, sort_keys=True) + "\n")
 
@@ -84,7 +134,7 @@ def write_audit_record_best_effort(
         return None
 
 
-def _emit_audit_fallback(*, mission_id: UUID, event: str, exc: BaseException) -> None:
+def _emit_audit_fallback(*, mission_id: UUID | None, event: str, exc: BaseException) -> None:
     """Report a lost audit record to stderr.
 
     Deliberately austere: mission ID, event, and exception type only. The

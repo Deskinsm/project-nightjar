@@ -56,7 +56,7 @@ def replay_rejected(
 ) -> tuple[bool, str]:
     """Require the already-used rejection.
 
-    Absence of an audit file is supporting evidence that the executor did
+    Absence of a per-mission audit file is supporting evidence that the executor did
     not proceed to mission_started. Direct proof that MAVSDK system
     creation never occurs on replay lives in the existing regression
     tests, because the executor creates the system before writing the
@@ -67,9 +67,12 @@ def replay_rejected(
     if "already been used" not in stdout and "already used" not in stdout.lower():
         return False, "missing already-used rejection in stdout"
     if audit_path is not None and audit_path.exists():
-        return False, "replay produced an audit log (supporting evidence of early progress)"
+        return (
+            False,
+            "replay produced a per-mission audit log (supporting evidence of early progress)",
+        )
     return True, (
-        "replay rejected with already-used; no audit written "
+        "replay rejected with already-used; no per-mission audit written "
         "(supporting evidence; system-creation proof is in regression tests)"
     )
 
