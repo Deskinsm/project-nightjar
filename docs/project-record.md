@@ -82,6 +82,47 @@ Current policy controls include:
 
 A rejected policy decision prevents execution.
 
+### CLI rejection ledger
+
+After argument parsing, `nightjar validate` and `nightjar run` append one
+`mission_rejected` event per refused request to `rejections.jsonl` in the
+default audit directory. On Windows this is normally
+`%LOCALAPPDATA%/nightjar/audit`. Elsewhere it is
+`$XDG_STATE_HOME/nightjar/audit`, defaulting to `~/.local/state/nightjar/audit`.
+Validation refusals are distinguishable from attempts to run a mission.
+
+| Exit | Stable reason codes |
+| --- | --- |
+| 1 | `policy_violation` |
+| 2 | `mission_load_error` |
+| 3 | `authorization_load_error` |
+| 4 | `approval_invalid`, `approval_replay`, `nonce_store_error`, `unsupported_action`, `mavsdk_policy_rejected` |
+| 6 | `home_unavailable` |
+| 7 | `home_mismatch` |
+
+Each line includes UTC time, event, mission ID, and details with command,
+executor, reason code, message, exit code, and the canonical SHA-256 of the
+submitted mission. ID and hash are null when loading fails. Only fixed summaries enter the ledger.
+Policy parameters, action names and exception text stay out of its messages.
+Console output retains diagnostic detail. Group by reason code, since message
+text can change.
+
+On local filesystems, cooperating Nightjar writers lock the adjacent
+`rejections.jsonl.lock` file through the ledger flush and close. Leave this
+file in place. After about one second of lock contention the writer reports
+a logging failure and skips the entry. A crash can still leave a partial
+line. The next append preserves that fragment on its own line. Readers
+should report malformed lines and continue. This provides neither crash
+durability nor protection against external writers.
+
+Recording `mission_started` remains mandatory before movement. Once a gate
+refuses a request, ledger writes are best effort. An ordinary logging failure
+emits a minimal stderr warning when possible and preserves the refusal and
+exit code. The ledger is unchained and may be incomplete. A home refusal can
+also have lifecycle evidence because the executor may already have started.
+Execution failures (exit 5), standalone home snapshots, and direct Python
+calls are outside this CLI ledger.
+
 ### Canonical Hashing
 
 Mission and policy objects are serialized canonically and hashed with SHA-256.

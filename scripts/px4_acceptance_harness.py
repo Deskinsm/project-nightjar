@@ -240,6 +240,7 @@ def write_scenario(
     notes: str,
     passed: bool,
     detail: str,
+    rejection_src: Path | None = None,
 ) -> dict:
     scenario_dir = bundle / name
     scenario_dir.mkdir(parents=True, exist_ok=True)
@@ -257,7 +258,12 @@ def write_scenario(
     if audit_src is not None:
         shutil.copy2(audit_src, scenario_dir / "audit.jsonl")
 
+    rejection_present = rejection_src is not None and rejection_src.is_file()
+    if rejection_present:
+        shutil.copy2(rejection_src, scenario_dir / "rejections.jsonl")
+
     return {
+        "rejection_ledger_present": rejection_present,
         "name": name,
         "exit_code": exit_code,
         "command": command,
@@ -365,7 +371,8 @@ def main() -> int:
             stdout=out2,
             stderr=err2,
             audit_src=audit2,
-            notes="Expected: exit 4, already-used rejection, no audit (supporting evidence).",
+            rejection_src=expected_audit_dir(key_dir / "state-replay") / "rejections.jsonl",
+            notes="Expected: exit 4, already-used rejection, no per-mission audit.",
             passed=ok2 and not timed_out2,
             detail=detail_prefix2 + detail2,
         )
@@ -496,7 +503,7 @@ def main() -> int:
         f"- Controlled failure: {'PASS' if failure['passed'] else 'FAIL'} — {failure['detail']}",
         "",
         (
-            "Absence of an audit on replay is supporting evidence that the "
+            "Absence of a per-mission audit on replay is supporting evidence that the "
             "executor did not reach mission_started. Direct proof that MAVSDK "
             "system creation never occurs on a rejected replay is provided by "
             "the existing regression tests, because the executor creates the "

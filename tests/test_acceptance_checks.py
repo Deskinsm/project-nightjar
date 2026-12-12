@@ -174,3 +174,28 @@ def test_controlled_failure_requires_landing_confirmed(tmp_path: Path) -> None:
     )
     assert not ok
     assert "audit" in detail
+
+
+def test_replay_bundle_keeps_ledger_separate(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
+    from scripts.px4_acceptance_harness import write_scenario
+
+    ledger = tmp_path / "rejections.jsonl"
+    _write_audit(ledger, [{"event": "mission_rejected", "details": {}}])
+    result = write_scenario(
+        tmp_path,
+        "replay",
+        command=["nightjar"],
+        exit_code=4,
+        stdout="already used",
+        stderr="",
+        audit_src=None,
+        rejection_src=ledger,
+        notes="",
+        passed=True,
+        detail="",
+    )
+    assert result["rejection_ledger_present"]
+    assert not result["audit_present"]
+    assert (tmp_path / "replay" / ledger.name).read_bytes() == ledger.read_bytes()
+    assert not (tmp_path / "replay" / "audit.jsonl").exists()
