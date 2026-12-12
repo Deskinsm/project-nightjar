@@ -126,6 +126,23 @@ The repository does not include a private signing key or reusable approval envel
 
 See `docs/project-record.md` for the full architecture, verified milestones, and known limitations.
 
+## Verify audit evidence offline
+
+Use a completed mission log or a stable copy of the rejection ledger.
+Before upgrading, archive old unchained logs separately while writers are stopped.
+The verifier rejects legacy and mixed files.
+
+```sh
+nightjar audit verify audit.jsonl
+nightjar audit verify audit.jsonl --checkpoint "$TRUSTED_HEAD"
+```
+
+Keep the first command's `head` with the file identity in a separate trusted
+location when collecting evidence. Supply that saved value on later checks.
+A matching checkpoint protects the prefix through the reported line and allows
+later appends. Without it, a truncated or completely rewritten chain can pass.
+See [the chain format and limits](docs/project-record.md#audit-chain-verification).
+
 ## PX4 acceptance harness
 
 A repeatable acceptance check lives at `scripts/px4_acceptance_harness.py`. It generates ephemeral keys, issues fresh approvals, invokes the actual CLI (or an acceptance-only adapter for the failure case), and writes a reviewable evidence bundle. Private keys stay in a temporary directory and are never copied into the bundle. The mission, approvals, and public key are preserved.

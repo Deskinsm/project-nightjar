@@ -111,17 +111,61 @@ On local filesystems, cooperating Nightjar writers lock the adjacent
 `rejections.jsonl.lock` file through the ledger flush and close. Leave this
 file in place. After about one second of lock contention the writer reports
 a logging failure and skips the entry. A crash can still leave a partial
-line. The next append preserves that fragment on its own line. Readers
-should report malformed lines and continue. This provides neither crash
+line. The next append preserves that fragment on its own line. Inspection tools can skip damaged lines.
+The integrity verifier fails at the first damaged line. This provides neither crash
 durability nor protection against external writers.
 
 Recording `mission_started` remains mandatory before movement. Once a gate
 refuses a request, ledger writes are best effort. An ordinary logging failure
 emits a minimal stderr warning when possible and preserves the refusal and
-exit code. The ledger is unchained and may be incomplete. A home refusal can
+exit code. The ledger may be incomplete. A home refusal can
 also have lifecycle evidence because the executor may already have started.
 Execution failures (exit 5), standalone home snapshots, and direct Python
 calls are outside this CLI ledger.
+
+### Audit chain verification
+
+Each mission file and the shared rejection ledger form independent chains.
+Every new line retains the original timestamp, mission ID, event and details.
+The `nightjar-audit-v1` format adds three fields.
+
+| Field | Definition |
+| --- | --- |
+| `chain_version` | Literal `nightjar-audit-v1` |
+| `previous_sha256` | Lowercase SHA-256 of the preceding stored line including its LF, or 64 zeroes for the first record |
+| `record_sha256` | Lowercase SHA-256 of canonical JSON for all other fields, including the version and previous link |
+
+The stored line uses Python JSON with sorted keys, default spacing, ASCII escaping,
+finite numbers and one LF. Lines including LF are limited to 1 MiB to bound
+reads of damaged files. Oversized tails trigger the existing audit failure behavior. Preserve bytes during transfer. The checkpoint
+(`head`) is SHA-256 of the final stored line including LF. It differs from
+`record_sha256`. Writers read only the tail under the per-file lock. A mission
+writer fails immediately on contention, subject to the existing strict or
+best-effort behavior. Appending never certifies earlier history.
+Writers flush and close the file without calling `fsync`. Power loss can
+discard recent entries, and process termination can leave a torn line.
+A trusted checkpoint only covers records through its matching line. A
+later direct edit fails the internal checks, but a recomputed or removed
+suffix can pass against that earlier checkpoint.
+
+Run `nightjar audit verify PATH` on a stable copy. Exit 0 means the chain is
+internally consistent. Exit 1 indicates invalid content or a missing requested
+checkpoint. Exit 2 indicates a read or usage error. Verification stops at the
+first bad line. It never writes to the log or authorizes execution.
+
+At collection time, retain the head with the expected file identity outside
+the writer's control. Later, `--checkpoint HEX` requires that digest to occur
+in the verified chain. Changes or deletions through that point will invalidate
+the check. Later records have only internal consistency checks. Anyone with
+write access can rebuild an unanchored chain, remove a suffix or append new
+records. No signature, trusted clock, automatic external anchoring or guarantee
+of complete event capture is provided.
+
+Archive legacy files before enabling the new writer. If an old or damaged
+file exists, the writer preserves its bytes and separates an unterminated
+tail with LF. A mixed file still fails verification. Preserve the original
+as evidence and start a new file with writers stopped. The acceptance
+harness checks mission outcomes separately from this offline integrity check.
 
 ### Canonical Hashing
 
@@ -300,7 +344,7 @@ Execution may begin only after the signed approval has been verified and atomica
 
 - Replay protection currently applies only to processes sharing the same SQLite database.
 - The nonce database is not replicated across executor hosts.
-- Audit records are append-only JSONL but are not cryptographically chained or externally anchored.
+- Audit checkpoints require separate trusted storage. Automatic external anchoring remains open.
 - The primary CLI authorizes the dry-run executor and the restricted MAVSDK executor (`takeoff` / `hold` / `land`).
 - No production key-management or key-rotation process exists.
 - Testing has used PX4 software simulation.
@@ -321,7 +365,7 @@ Near-term work:
 
 1. Separate structural schema limits from operational policy limits.
 3. Introduce an audit-sink abstraction.
-4. Add chained audit records and external anchoring.
+4. Automate external anchoring of audit checkpoints.
 5. Define signing-key custody and rotation.
 6. Add hardware-in-the-loop testing.
 

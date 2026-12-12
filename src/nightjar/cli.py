@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from nightjar.approval import ApprovalError, SignedApproval
 from nightjar.audit import Rejection, write_rejection_best_effort
+from nightjar.audit_chain import verify_audit
 from nightjar.authorization import verify_and_consume_approval
 from nightjar.executor import DryRunExecutor
 from nightjar.models import Mission
@@ -53,6 +54,11 @@ def print_decision(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="nightjar")
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    audit = subparsers.add_parser("audit", help="Inspect an audit log offline.")
+    verify = audit.add_subparsers(dest="audit_command", required=True).add_parser("verify")
+    verify.add_argument("path", type=Path)
+    verify.add_argument("--checkpoint", help="Require a previously trusted chain head.")
 
     validate = subparsers.add_parser(
         "validate",
@@ -115,6 +121,23 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
+
+    if args.command == "audit":
+        try:
+            with args.path.open("rb") as source:
+                result = verify_audit(source, args.checkpoint)
+        except OSError as exc:
+            print(f"Audit read failed: {type(exc).__name__}")
+            return 2
+        except ValueError as exc:
+            print(f"Audit verification failed: {exc}")
+            return 1
+        print(f"Chain consistent: records={result.records} head={result.head}")
+        if result.checkpoint_line is None:
+            print("No trusted checkpoint supplied. Rewrites and tail deletion may go undetected.")
+        else:
+            print(f"Trusted checkpoint covers records through line {result.checkpoint_line}.")
+        return 0
 
     if args.command == "home":
         return _home_snapshot(args)

@@ -46,3 +46,15 @@ jobs:
 
       - name: Run tests
         run: pytest
+
+  windows-audit:
+    name: Windows audit locking
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q tests/test_audit.py tests/test_audit_chain.py
