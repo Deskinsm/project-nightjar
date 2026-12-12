@@ -151,12 +151,17 @@ def test_best_effort_fallback_omits_details_and_exception_message(monkeypatch, c
 
 
 def _write_batch(path, worker, barrier):
-    from nightjar.audit import _append_rejection
+    from nightjar.audit import _append_chained
 
     barrier.wait(timeout=20)
     for index in range(25):
-        line = json.dumps([worker, index, "x" * 16384]) + "\n"
-        _append_rejection(path, line.encode())
+        record = {
+            "timestamp_utc": "2026-01-01T00:00:00+00:00",
+            "mission_id": None,
+            "event": "mission_rejected",
+            "details": {"payload": [worker, index, "x" * 16384]},
+        }
+        _append_chained(path, record, timeout=1.0)
 
 
 def test_concurrent_ledger_appends_preserve_all_records(ledger):
@@ -178,13 +183,21 @@ def test_concurrent_ledger_appends_preserve_all_records(ledger):
                 process.kill()
                 process.join()
     records = [json.loads(line) for line in ledger.read_text().splitlines()]
-    assert sorted(records) == [[w, i, "x" * 16384] for w in range(4) for i in range(25)]
+    from nightjar.audit_chain import verify_audit
+
+    with ledger.open("rb") as source:
+        assert verify_audit(source).records == 100
+    assert sorted(row["details"]["payload"] for row in records) == [
+        [w, i, "x" * 16384] for w in range(4) for i in range(25)
+    ]
 
 
 def test_append_isolates_interrupted_record(ledger):
-    from nightjar.audit import _append_rejection
+    from nightjar.audit import _append_chained
 
     ledger.parent.mkdir(parents=True)
     ledger.write_bytes(b'{"broken":')
-    _append_rejection(ledger, b'{"next":true}\n')
-    assert ledger.read_bytes() == b'{"broken":\n{"next":true}\n'
+    _append_chained(ledger, {"next": True}, timeout=1)
+    broken, next_line = ledger.read_bytes().splitlines()
+    assert broken == b'{"broken":'
+    assert json.loads(next_line)["next"] is True

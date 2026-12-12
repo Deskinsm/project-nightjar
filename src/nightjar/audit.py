@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import errno
-import json
 import os
 import sys
 import time
@@ -11,6 +10,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from nightjar.audit_chain import encode_record, tail_link
 from nightjar.models import Mission
 from nightjar.security import mission_sha256
 
@@ -123,13 +123,7 @@ def _append_record(
     }
 
     path = directory / filename
-    line = json.dumps(record, sort_keys=True) + "\n"
-    if event == "mission_rejected":
-        _append_rejection(path, line.encode("utf-8"))
-    else:
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(line)
-
+    _append_chained(path, record, timeout=1.0 if event == "mission_rejected" else 0.0)
     return path
 
 
@@ -151,23 +145,18 @@ def _lock_ledger(fd: int, timeout: float = 1.0) -> None:
             if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
                 raise
             if time.monotonic() >= deadline:
-                raise TimeoutError("Rejection ledger busy") from exc
+                raise TimeoutError("Audit stream busy") from exc
             time.sleep(0.01)
 
 
-def _append_rejection(path: Path, line: bytes) -> None:
-    # Keep the lock file in place so all processes lock the same inode.
+def _append_chained(path: Path, record: dict[str, Any], *, timeout: float) -> None:
+    # Lock tail lookup through flush. Mission writers never wait for contention.
     with path.with_suffix(".jsonl.lock").open("a+b") as lock:
         lock.seek(0)
-        _lock_ledger(lock.fileno())
+        _lock_ledger(lock.fileno(), timeout)
         with path.open("a+b") as handle:
-            if handle.seek(0, os.SEEK_END):
-                handle.seek(-1, os.SEEK_END)
-                if handle.read(1) != b"\n":
-                    # Preserve a torn tail without splicing it into the next record.
-                    line = b"\n" + line
-            handle.write(line)
-            # Closing flushes buffered writes before releasing the lock.
+            previous, separator = tail_link(handle)
+            handle.write(separator + encode_record(record, previous))
 
 
 def write_audit_record_best_effort(
