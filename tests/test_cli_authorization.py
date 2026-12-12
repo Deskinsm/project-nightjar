@@ -180,7 +180,7 @@ def test_invalid_signature_does_not_consume_approval(
     assert "Signed approval verified and consumed." in capsys.readouterr().out
 
 
-def test_validation_rejections_append_without_raw_inputs(monkeypatch, ledger, tmp_path):
+def test_validation_rejections_append_without_raw_inputs(monkeypatch, ledger, tmp_path, capsys):
     invalid = tmp_path / "private-name.json"
     invalid.write_text('{"description":"private-value"}')
     for path, code in [
@@ -197,7 +197,9 @@ def test_validation_rejections_append_without_raw_inputs(monkeypatch, ledger, tm
     assert bad["details"]["mission_sha256"] is None
     assert bad["details"]["reason_code"] == "mission_load_error"
     assert policy["details"]["reason_code"] == "policy_violation"
-    assert "altitude" in policy["details"]["message"]
+    assert "altitude 500.0" in capsys.readouterr().out
+    assert policy["details"]["message"] == "Mission violates policy."
+    assert "500.0" not in raw
     assert policy["details"]["command"] == "validate"
     assert policy["details"]["executor"] is None
 
@@ -241,3 +243,17 @@ def test_material_and_store_errors(monkeypatch, tmp_path, ledger, code, reason):
     )
     assert json.loads(ledger.read_text())["details"]["reason_code"] == reason
     assert "private-value" not in ledger.read_text()
+
+
+def test_busy_ledger_preserves_exit_code(monkeypatch, ledger, capsys):
+    from nightjar.audit import _lock_ledger
+
+    ledger.parent.mkdir(parents=True)
+    monkeypatch.setattr(sys, "argv", ["nightjar", "validate", "missions/rejected_mission.json"])
+    with ledger.with_suffix(".jsonl.lock").open("a+b") as lock:
+        _lock_ledger(lock.fileno())
+        assert main() == 1
+    assert "TimeoutError" in capsys.readouterr().err
+    assert not ledger.exists()
+    assert main() == 1
+    assert json.loads(ledger.read_text())["details"]["exit_code"] == 1

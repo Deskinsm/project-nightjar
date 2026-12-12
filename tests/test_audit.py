@@ -148,3 +148,43 @@ def test_best_effort_fallback_omits_details_and_exception_message(monkeypatch, c
     stderr = capsys.readouterr().err
     assert detail_sentinel not in stderr
     assert message_sentinel not in stderr
+
+
+def _write_batch(path, worker, barrier):
+    from nightjar.audit import _append_rejection
+
+    barrier.wait(timeout=20)
+    for index in range(25):
+        line = json.dumps([worker, index, "x" * 16384]) + "\n"
+        _append_rejection(path, line.encode())
+
+
+def test_concurrent_ledger_appends_preserve_all_records(ledger):
+    import multiprocessing
+
+    ledger.parent.mkdir(parents=True)
+    ctx = multiprocessing.get_context("spawn")
+    barrier = ctx.Barrier(4)
+    workers = [ctx.Process(target=_write_batch, args=(ledger, i, barrier)) for i in range(4)]
+    for process in workers:
+        process.start()
+    try:
+        for process in workers:
+            process.join(timeout=30)
+            assert process.exitcode == 0
+    finally:
+        for process in workers:
+            if process.is_alive():
+                process.kill()
+                process.join()
+    records = [json.loads(line) for line in ledger.read_text().splitlines()]
+    assert sorted(records) == [[w, i, "x" * 16384] for w in range(4) for i in range(25)]
+
+
+def test_append_isolates_interrupted_record(ledger):
+    from nightjar.audit import _append_rejection
+
+    ledger.parent.mkdir(parents=True)
+    ledger.write_bytes(b'{"broken":')
+    _append_rejection(ledger, b'{"next":true}\n')
+    assert ledger.read_bytes() == b'{"broken":\n{"next":true}\n'

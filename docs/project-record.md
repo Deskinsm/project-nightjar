@@ -102,9 +102,18 @@ Validation refusals are distinguishable from attempts to run a mission.
 
 Each line includes UTC time, event, mission ID, and details with command,
 executor, reason code, message, exit code, and the canonical SHA-256 of the
-submitted mission. ID and hash are null when loading fails. Messages summarize
-input, database, and home errors to avoid copying raw inputs, paths, or
-telemetry. Group by reason code, since message text can change.
+submitted mission. ID and hash are null when loading fails. Only fixed summaries enter the ledger.
+Policy parameters, action names and exception text stay out of its messages.
+Console output retains diagnostic detail. Group by reason code, since message
+text can change.
+
+On local filesystems, cooperating Nightjar writers lock the adjacent
+`rejections.jsonl.lock` file through the ledger flush and close. Leave this
+file in place. After about one second of lock contention the writer reports
+a logging failure and skips the entry. A crash can still leave a partial
+line. The next append preserves that fragment on its own line. Readers
+should report malformed lines and continue. This provides neither crash
+durability nor protection against external writers.
 
 Recording `mission_started` remains mandatory before movement. Once a gate
 refuses a request, ledger writes are best effort. An ordinary logging failure

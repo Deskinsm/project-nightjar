@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import errno
 import json
 import os
 import sys
+import time
 from datetime import datetime, timezone
+from enum import Enum
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -46,14 +49,36 @@ def write_audit_record(
     )
 
 
+class Rejection(Enum):
+    """Only fixed summaries may enter the shared ledger."""
+
+    POLICY_VIOLATION = ("policy_violation", 1, "Mission violates policy.")
+    MISSION_LOAD_ERROR = ("mission_load_error", 2, "Mission could not be loaded.")
+    AUTHORIZATION_LOAD_ERROR = (
+        "authorization_load_error",
+        3,
+        "Authorization material could not be loaded.",
+    )
+    APPROVAL_INVALID = ("approval_invalid", 4, "Approval verification failed.")
+    APPROVAL_REPLAY = ("approval_replay", 4, "Approval nonce has already been used.")
+    NONCE_STORE_ERROR = ("nonce_store_error", 4, "Could not consume the approval nonce.")
+    UNSUPPORTED_ACTION = ("unsupported_action", 4, "Executor does not support a requested action.")
+    MAVSDK_POLICY_REJECTED = ("mavsdk_policy_rejected", 4, "MAVSDK policy rejected the mission.")
+    HOME_UNAVAILABLE = ("home_unavailable", 6, "Trusted home could not be obtained.")
+    HOME_MISMATCH = ("home_mismatch", 7, "Home verification failed.")
+
+    def __init__(self, code: str, exit_code: int, message: str):
+        self.code = code
+        self.exit_code = exit_code
+        self.message = message
+
+
 def write_rejection_best_effort(
     *,
     mission: Mission | None,
     command: str,
     executor: str | None,
-    reason_code: str,
-    message: str,
-    exit_code: int,
+    reason: Rejection,
 ) -> None:
     """A refusal is final even if hashing or appending the evidence fails."""
     mission_id = mission.mission_id if mission is not None else None
@@ -65,9 +90,9 @@ def write_rejection_best_effort(
             details={
                 "command": command,
                 "executor": executor,
-                "reason_code": reason_code,
-                "message": message,
-                "exit_code": exit_code,
+                "reason_code": reason.code,
+                "message": reason.message,
+                "exit_code": reason.exit_code,
                 "mission_sha256": mission_sha256(mission) if mission is not None else None,
             },
             log_directory=None,
@@ -98,10 +123,51 @@ def _append_record(
     }
 
     path = directory / filename
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, sort_keys=True) + "\n")
+    line = json.dumps(record, sort_keys=True) + "\n"
+    if event == "mission_rejected":
+        _append_rejection(path, line.encode("utf-8"))
+    else:
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(line)
 
     return path
+
+
+def _lock_ledger(fd: int, timeout: float = 1.0) -> None:
+    """Lock until descriptor close. Bound contention so refusals can return."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except OSError as exc:
+            if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                raise
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Rejection ledger busy") from exc
+            time.sleep(0.01)
+
+
+def _append_rejection(path: Path, line: bytes) -> None:
+    # Keep the lock file in place so all processes lock the same inode.
+    with path.with_suffix(".jsonl.lock").open("a+b") as lock:
+        lock.seek(0)
+        _lock_ledger(lock.fileno())
+        with path.open("a+b") as handle:
+            if handle.seek(0, os.SEEK_END):
+                handle.seek(-1, os.SEEK_END)
+                if handle.read(1) != b"\n":
+                    # Preserve a torn tail without splicing it into the next record.
+                    line = b"\n" + line
+            handle.write(line)
+            # Closing flushes buffered writes before releasing the lock.
 
 
 def write_audit_record_best_effort(

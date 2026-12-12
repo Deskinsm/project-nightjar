@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 import nightjar.mavsdk_executor as mav
-from nightjar.approval import build_approval_payload, sign_approval
+from nightjar.approval import ApprovalError, build_approval_payload, sign_approval
 from nightjar.cli import load_mission, main
 from nightjar.executor import ExecutionResult
 from nightjar.home import snapshot_from_telemetry
@@ -229,6 +229,8 @@ def test_mavsdk_unsupported_action_does_not_consume_nonce(
 @pytest.mark.parametrize(
     "error,code,reason",
     [
+        (ApprovalError, 4, "approval_invalid"),
+        (mav.UnsupportedMavsdkActionError, 4, "unsupported_action"),
         (mav.HomeUnavailableError, 6, "home_unavailable"),
         (mav.HomeMismatchError, 7, "home_mismatch"),
         (mav.MavsdkPolicyRejectedError, 4, "mavsdk_policy_rejected"),
@@ -259,6 +261,7 @@ def test_mavsdk_refusals_distinct_from_execution_failure(
         assert not ledger.exists()
     else:
         details = json.loads(ledger.read_text())["details"]
+        assert "simulation test" not in ledger.read_text()
         assert details["reason_code"] == reason
         assert details["exit_code"] == code
         assert details["executor"] == "mavsdk"
