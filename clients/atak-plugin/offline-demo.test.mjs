@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 const html = readFileSync(new URL("offline-demo.html", import.meta.url), "utf8");
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const warning = "SAMPLE ONLY · No authorization granted · No execution available";
-const unavailable = "SAMPLE · Error: Validation unavailable — No usable result was available, so nothing can be concluded about the policy check.";
+const unavailable = "SAMPLE · Error: Validation unavailable — The check returned no usable result.";
 
 function viewer() {
   const output = { textContent: "" };
@@ -27,6 +27,7 @@ test("persistent warning sits outside the result and the only control is the lab
   assert.equal(html.match(/<header><strong>([^<]+)<\/strong><\/header>/)[1], warning);
   assert.equal(html.match(/<label for="sample">([^<]+)<\/label>/)[1], "Choose a sample");
   assert.deepEqual(html.match(/<(button|input|select|textarea|a|form|iframe)\b/gi), ["<select"]);
+  assert.ok(html.includes('<option value="clear">Report export: Fits the example rules</option>'));
   assert.match(html, /<output[^>]+aria-live="polite"[^>]+aria-atomic="true"/);
 });
 
