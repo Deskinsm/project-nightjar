@@ -8,7 +8,9 @@ Nightjar is a simulation-only research project about separating AI proposals fro
 
 **[Open the Evidence Inspector](clients/observatory/inspector.html)** by downloading the raw HTML file and opening it in a browser with JavaScript enabled. Script-free viewers show a static mission timeline and one expanded JSON record. Choose **Show edit** to see how a changed altitude affects line 3, then **View original** to compare. The replay and failure samples show how a consistent log can record a refusal or a failed mission.
 
-**Open JSONL** reads one local mission log or rejection ledger in memory. Use **Guide → Save sample JSONL** to try this with a fictional case. Imported files always show **Unverified**, even when the same bytes passed a precomputed sample check. Use [the offline CLI verifier](#verify-audit-evidence-offline) with an independently retained checkpoint for integrity verification.
+**Open JSONL** reads one local mission log or rejection ledger in memory. Use **Guide → Save sample JSONL** to try this with a fictional case. Each import starts **Unverified**. Select **Verify file** to check every line of a v1 chain locally with Web Crypto. Try saving and reopening the edited sample to find the first break at line 3.
+
+For stronger evidence, enter a trusted checkpoint (64 lowercase hexadecimal characters) saved independently before review. A match covers history through that line. Later records receive consistency checks only. Without a checkpoint, a rewritten chain or a missing suffix can pass. Use [the offline CLI verifier](#verify-audit-evidence-offline) if Web Crypto is unavailable or the file exceeds browser limits.
 
 - Only use trusted copies of the inspector. It makes no network requests and stores no file contents in browser storage. Copy buttons write to the system clipboard. **Close file** returns to the examples.
 - The timeline follows file order. Filter refusals by reason and mission ID, including records with no ID. The JSON tab shows the original line for imports. The summary abbreviates long fields.
