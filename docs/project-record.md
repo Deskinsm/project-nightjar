@@ -376,7 +376,7 @@ Execution may begin only after the signed approval has been verified and atomica
 - The architecture does not protect against a fully compromised executor operating system.
 - `goto` and `return_home` are intentionally unsupported by the MAVSDK executor until their coordinate and behavioral semantics are defined.
 - Takeoff and landing state confirmation have been tested only in PX4 software simulation.
-- A signed CLI run against a live PX4 software simulation (successful completion, replay rejection, and at least one recoverable failure) has not yet been recorded as release evidence.
+- Phase 1 acceptance against live PX4 software simulation passed at `52d6a14` (tag `v1.0.0-sim`; see `docs/px4-acceptance.md`): signed completion, replay rejection, and recovery from an injected airborne failure. Trusted-home binding (`f59a7b8`), the rejection ledger, and chained audit records landed after that run and have not yet been re-accepted against live PX4.
 
 ### Failures after authorization
 
