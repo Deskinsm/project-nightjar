@@ -208,3 +208,10 @@ if __name__ == "__main__":
         + after,
         encoding="utf-8",
     )
+    replay_html = HTML.with_name("replay.html")
+    marker = '<script id="samples" type="application/json">'
+    start, rest = replay_html.read_text(encoding="utf-8").split(marker)
+    end = rest.split("</script>", 1)[1]
+    replay_html.write_text(
+        start + marker + "\n    " + data + "\n  </script>" + end, encoding="utf-8"
+    )

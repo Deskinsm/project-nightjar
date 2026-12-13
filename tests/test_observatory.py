@@ -44,3 +44,17 @@ def test_observatory_uses_nightjar_mark():
     )
     assert logo.attrib["viewBox"] == inline.attrib["viewBox"]
     assert [path.attrib for path in logo] == [path.attrib for path in inline]
+
+
+def test_replay_shares_inspector_samples_and_mark():
+    marker = '<script id="samples" type="application/json">'
+    html = (CLIENT / "replay.html").read_text(encoding="utf-8")
+    inspector = (CLIENT / "inspector.html").read_text(encoding="utf-8")
+    assert json.loads(html.split(marker)[1].split("</script>")[0]) == json.loads(
+        inspector.split(marker)[1].split("</script>")[0]
+    )
+    assert (CLIENT.parents[1] / "docs/assets/nightjar.svg").read_text(
+        encoding="utf-8"
+    ).strip() in html
+    assert "default-src 'none'" in html
+    assert "<script src=" not in html

@@ -1,0 +1,1003 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+  />
+  <title>Mission replay · Nightjar Observatory</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --line: #263744;
+      --mint: #78f5d5;
+      --muted: #9cb2c0;
+      --mono: 12px "SFMono-Regular", Consolas, monospace;
+    }
+    body {
+      margin: 0;
+      background: #080f17;
+      color: #edf6ff;
+      font:
+        15px system-ui,
+        sans-serif;
+    }
+    header {
+      border-bottom: 1px solid var(--line);
+      background: #0b131e;
+    }
+    nav,
+    main {
+      width: min(1200px, 93%);
+      margin: auto;
+    }
+    nav,
+    .row,
+    .controls,
+    .group,
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    nav {
+      height: 76px;
+      color: #adc0ce;
+      font-size: 17px;
+    }
+    nav svg {
+      width: 34px;
+    }
+    strong {
+      font-size: 22px;
+      color: white;
+      letter-spacing: -0.8px;
+    }
+    .brand {
+      padding-left: 16px;
+      border-left: 1px solid #405362;
+    }
+    .push {
+      margin-left: auto;
+    }
+    small,
+    .mono,
+    time {
+      font: var(--mono);
+      color: var(--muted);
+    }
+    small {
+      letter-spacing: 1.4px;
+      text-transform: uppercase;
+      font-size: 11px;
+    }
+    small b {
+      color: var(--mint);
+    }
+    button,
+    select {
+      background: #142230;
+      color: inherit;
+      border: 1px solid #314354;
+      font: inherit;
+      font-weight: 500;
+      cursor: pointer;
+      border-radius: 10px;
+      padding: 11px 15px;
+    }
+    button:hover,
+    select:hover {
+      background: #203544;
+    }
+    :focus-visible {
+      outline: 2px solid #ffe1a3;
+      outline-offset: -2px;
+    }
+    .row {
+      justify-content: space-between;
+    }
+    .heading {
+      margin: 32px 0 25px;
+    }
+    h1 {
+      font-size: clamp(30px, 3vw, 40px);
+      letter-spacing: -1.6px;
+      margin: 0 0 5px;
+      line-height: 1.12;
+    }
+    p {
+      margin: 0;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+    h2 {
+      font-size: 17px;
+      margin: 0;
+      letter-spacing: -0.4px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: minmax(0, 2.4fr) minmax(320px, 1fr);
+      gap: 20px;
+    }
+    .panel {
+      background: #0f1924;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      overflow: hidden;
+    }
+    .scene {
+      position: relative;
+      isolation: isolate;
+      height: clamp(368px, 34vw, 450px);
+      background: #102337;
+    }
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: -1;
+    }
+    .overlay {
+      position: absolute;
+      left: 22px;
+      right: 22px;
+      text-shadow: 0 2px 5px #000;
+    }
+    .top {
+      top: 22px;
+    }
+    .bottom {
+      bottom: 20px;
+    }
+    .overlay small,
+    .overlay time {
+      color: #e1eff9;
+    }
+    .badge {
+      font: var(--mono);
+      border: 1px solid #8cecd34d;
+      border-radius: 20px;
+      color: var(--mint);
+      background: #08222bcb;
+      padding: 7px 12px;
+    }
+    .badge:before {
+      content: "●";
+      margin-right: 7px;
+    }
+    #phase {
+      font-size: 28px;
+      font-weight: 600;
+      letter-spacing: -1px;
+      margin-top: 4px;
+    }
+    #alt {
+      font-size: 24px;
+    }
+    #craft {
+      position: absolute;
+      left: 50%;
+      width: 108px;
+      transform: translate(-50%, -50%);
+      filter: drop-shadow(0 3px 4px #0008);
+    }
+    .playbar {
+      padding: 17px 22px 20px;
+    }
+    .controls {
+      gap: 12px;
+    }
+    .icon {
+      width: 40px;
+      height: 40px;
+      padding: 0;
+      display: grid;
+      place-items: center;
+      border: none;
+      background: transparent;
+    }
+    .icon svg {
+      width: 19px;
+      fill: currentColor;
+    }
+    #play {
+      background: var(--mint);
+      color: #082127;
+      border-radius: 50%;
+      width: 44px;
+      height: 44px;
+    }
+    button:disabled,
+    input:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+    #speed {
+      font: var(--mono);
+      padding: 7px 9px;
+    }
+    #rail {
+      position: relative;
+      margin: 11px 8px 1px;
+      height: 30px;
+    }
+    #track,
+    #fill {
+      position: absolute;
+      top: 14px;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: #364b5e;
+      border-radius: 2px;
+    }
+    #fill {
+      background: var(--mint);
+    }
+    #dots i {
+      position: absolute;
+      width: 7px;
+      height: 7px;
+      top: 12px;
+      transform: translateX(-50%);
+      border-radius: 50%;
+      background: #a5becf;
+    }
+    input {
+      position: absolute;
+      inset: 0 -8px;
+      width: calc(100% + 16px);
+      height: 30px;
+      margin: 0;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+    input::-webkit-slider-thumb {
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border: 3px solid #ccfff2;
+      background: #36bda9;
+      border-radius: 50%;
+      box-shadow: 0 0 10px #44e9c5a6;
+    }
+    input::-moz-range-thumb {
+      background: var(--mint);
+      border-radius: 50%;
+    }
+    .side {
+      display: flex;
+      flex-direction: column;
+    }
+    .side > .row {
+      padding: 19px;
+      border-bottom: 1px solid var(--line);
+    }
+    #events {
+      padding: 8px;
+      flex: 1;
+      display: grid;
+      align-content: start;
+    }
+    .event {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      text-align: left;
+      background: none;
+      border: none;
+      padding: 0 12px;
+      height: clamp(41px, 3.5vw, 46px);
+      color: #ccdae5;
+      font-size: 14px;
+      font-weight: 450;
+    }
+    .event i {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #152533;
+      border: 2px solid #648197;
+      position: relative;
+    }
+    .event:not(:last-child) i:after {
+      content: "";
+      position: absolute;
+      width: 1px;
+      background: #37505f;
+      height: calc(clamp(41px, 3.5vw, 46px) - 9px);
+      left: 2px;
+      top: 7px;
+    }
+    .event time {
+      margin-left: auto;
+    }
+    .event.done i {
+      border-color: #69cfb9;
+      background: #69cfb9;
+    }
+    .event[aria-current="true"] {
+      color: var(--mint);
+      background: #163538;
+    }
+    .event[aria-current="true"] i {
+      box-shadow: 0 0 0 4px #74ffcc22;
+      background: var(--mint);
+      border-color: var(--mint);
+    }
+    .event[aria-current="true"] time {
+      color: inherit;
+    }
+    #inspect {
+      margin: 0 15px 15px;
+      font-size: 14px;
+    }
+    .summary {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr 1.25fr;
+      margin-top: 20px;
+      padding: 21px 0;
+    }
+    .summary div {
+      padding: 0 24px;
+    }
+    .summary div + div {
+      border-left: 1px solid var(--line);
+    }
+    .summary span {
+      display: block;
+      font-size: 18px;
+      margin-top: 6px;
+      font-weight: 500;
+    }
+    .good {
+      color: var(--mint);
+    }
+    .warn {
+      color: #ffbb86;
+    }
+    footer {
+      justify-content: space-between;
+      margin: 19px 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    dialog {
+      max-width: min(640px, 94vw);
+      background: #101c29;
+      color: white;
+      border: 1px solid #395167;
+      border-radius: 18px;
+      padding: 22px;
+    }
+    dialog::backdrop {
+      background: #020910cd;
+    }
+    dialog p {
+      margin-top: 16px;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      color: #92edd6;
+      background: #080f17;
+      padding: 14px;
+      line-height: 1.6;
+    }
+    @media (max-width: 950px) {
+      .grid {
+        grid-template-columns: 1fr;
+      }
+      .summary {
+        grid-template-columns: 1fr 1fr;
+        gap: 20px 0;
+      }
+      .summary div:nth-child(3) {
+        border: 0;
+      }
+      .event {
+        height: 41px;
+      }
+      .scene {
+        height: 420px;
+      }
+      .side {
+        grid-row: 3;
+      }
+      .summary {
+        margin: 0;
+      }
+      .grid {
+        gap: 14px;
+      }
+    }
+    @media (max-width: 650px) {
+      nav {
+        gap: 9px;
+        height: 62px;
+        font-size: 14px;
+      }
+      .brand {
+        padding-left: 10px;
+      }
+      nav small {
+        display: none;
+      }
+      strong {
+        font-size: 19px;
+      }
+      .heading,
+      footer {
+        align-items: stretch;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .heading {
+        margin: 23px 0 15px;
+      }
+      .heading p {
+        font-size: 14px;
+      }
+      .scene {
+        height: 350px;
+      }
+      .overlay {
+        left: 14px;
+        right: 14px;
+      }
+      .overlay small {
+        font-size: 10px;
+      }
+      #phase {
+        font-size: 22px;
+      }
+      #alt {
+        font-size: 19px;
+      }
+      .playbar {
+        padding: 10px 12px 14px;
+      }
+      .controls {
+        gap: 4px;
+      }
+      .controls .icon {
+        width: 32px;
+      }
+      #play {
+        width: 38px;
+        height: 38px;
+      }
+      .summary div {
+        padding: 0 13px;
+      }
+      .summary span {
+        font-size: 15px;
+      }
+      .mono,
+      time {
+        font-size: 11px;
+      }
+      #craft {
+        width: 80px;
+      }
+      #speed {
+        padding: 7px;
+      }
+      footer {
+        gap: 6px;
+      }
+    }
+    @media (min-width: 951px) {
+      .summary {
+        grid-column: 1/-1;
+        margin: 0;
+      }
+    }
+  </style>
+  <header>
+    <nav>
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 42" role="img" aria-label="Nightjar">
+  <path fill="#67efd1" d="M0 5 21 13 27 21 45 1 34 24 22 32 24 23Z"/>
+  <path fill="#29a99c" d="M1 5 21 13 27 21 17 15Z M21 33 34 24 15 41Z"/>
+  <path fill="#adffeb" d="M26 17 30 11 37 11 32 14 27 21Z"/>
+</svg><strong>Nightjar</strong><span class="brand">Observatory</span
+      ><small class="push"><b>●</b> Simulation only</small
+      ><button id="guide">Guide</button>
+    </nav>
+  </header>
+  <main>
+    <div class="row heading">
+      <div>
+        <h1>Mission replay</h1>
+        <p>Explore a synthetic mission, one event at a time.</p>
+      </div>
+      <select aria-label="Scenario" id="scenario">
+        <option>Completed mission</option>
+        <option>Replay rejection</option>
+        <option>Controlled failure</option>
+        <option>Altered evidence</option>
+      </select>
+    </div>
+    <noscript
+      >Open this file in a browser with JavaScript enabled to play the
+      examples.</noscript
+    >
+    <div class="grid">
+      <section class="panel">
+        <div class="scene" id="scene">
+          <canvas id="sky" aria-hidden="true"></canvas>
+          <div class="row overlay top">
+            <span class="badge" id="status">Simulation</span
+            ><time id="clock"></time>
+          </div>
+          <svg id="craft" viewBox="0 0 120 82" aria-hidden="true">
+            <path
+              d="M34 14H24V24M86 14H96V24M24 58V68H34M96 58V68H86"
+              fill="none"
+              stroke="#bffff2"
+              stroke-width="1.5"
+            />
+            <path
+              d="M18 33L45 40H75L102 33M47 43L41 54H35M73 43L79 54H85"
+              fill="none"
+              stroke="#0b1e2d"
+              stroke-width="4"
+            />
+            <path
+              fill="#0c1925"
+              d="M36 37L49 33H71L84 37L73 47H47Z M13 29H23V37H13Z M97 29H107V37H97Z"
+            />
+            <path
+              d="M1 28H35M85 28H119M43 36H77"
+              stroke="#edfffa"
+              stroke-width="2.5"
+            />
+            <path fill="#e5fbff" d="M36 36L48 32H72L84 36L73 40H47Z" />
+            <circle cx="60" cy="45" r="5" fill="#0b1d2d" stroke="#8ea8b4" />
+            <circle cx="60" cy="45" r="2" fill="#71ead9" />
+            <path d="M14 36H22M98 36H106" stroke="#64ffcb" stroke-width="3" />
+          </svg>
+          <div class="overlay bottom row">
+            <div>
+              <small>Current event</small>
+              <div id="phase"></div>
+            </div>
+            <div style="text-align: right">
+              <small id="label">Target</small>
+              <div id="alt"></div>
+            </div>
+          </div>
+        </div>
+        <div class="playbar">
+          <div id="rail">
+            <div id="track"></div>
+            <div id="fill"></div>
+            <div id="dots"></div>
+            <input
+              id="seek"
+              type="range"
+              min="0"
+              step="0.01"
+              aria-label="Replay seconds"
+            />
+          </div>
+          <div class="controls">
+            <button class="icon" id="prev" aria-label="Previous event">
+              <svg viewBox="0 0 20 20">
+                <path d="M3 3H6V17H3ZM17 3L7 10L17 17Z" />
+              </svg>
+            </button>
+            <button id="play" class="icon" aria-label="Play">
+              <svg viewBox="0 0 20 20"><path id="glyph" /></svg>
+            </button>
+            <button class="icon" id="next" aria-label="Next event">
+              <svg viewBox="0 0 20 20">
+                <path d="M14 3H17V17H14ZM3 3L13 10L3 17Z" />
+              </svg>
+            </button>
+            <span class="mono" id="duration"></span>
+            <select id="speed" class="push" aria-label="Playback speed">
+              <option value=".5">0.5×</option>
+              <option value="1" selected>1×</option>
+              <option value="2">2×</option>
+              <option value="4">4×</option>
+            </select>
+          </div>
+        </div>
+      </section>
+      <section class="side panel">
+        <div class="row">
+          <h2>Event timeline</h2>
+          <span id="count" class="mono"></span>
+        </div>
+        <div id="events"></div>
+        <button id="inspect">View selected record</button>
+      </section>
+      <section class="panel summary">
+        <div><small>Outcome</small><span id="outcome"></span></div>
+        <div><small>Duration</small><span id="total"></span></div>
+        <div><small>Executor</small><span>MAVSDK · Sim</span></div>
+        <div><small>Sample integrity</small><span id="check"></span></div>
+      </section>
+    </div>
+    <footer>
+      <span>Illustrated motion · Synthetic records · Read-only</span
+      ><span>Integrity checks precomputed by Nightjar</span>
+    </footer>
+  </main>
+  <dialog id="info">
+    <div class="row">
+      <h2 id="title"></h2>
+      <button onclick="this.closest('dialog').close()">Close</button>
+    </div>
+    <p id="note"></p>
+    <pre id="record"></pre>
+  </dialog>
+  <script id="samples" type="application/json">
+    [{"rows":["{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"description\": \"Take off to five meters, hold for ten seconds, and land. Restricted MAVSDK simulation example.\", \"executor\": \"mavsdk\", \"system_address\": \"simulation\"}, \"event\": \"mission_started\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"record_sha256\": \"9c07b713e849a0df78047188aa9f7d4b5d82bc3ac570956e817a16516235f4a6\", \"timestamp_utc\": \"2026-12-12T14:32:00+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"bound\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"frame_id\": \"home_ned_v1\", \"home_sha256\": \"28a16c700a5bfe2a9bd093beb6a408ff461501a80e201dcec71c4b8e5f33d212\", \"live\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"phase\": \"pre_arm\", \"within_tolerance\": true}, \"event\": \"home_check\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"08397a28262629dbd8bfb5834964745da337520a1ff11843d41d43b6a23bdd96\", \"record_sha256\": \"8402941badd15fbd6afb159407a7868740ad2487c67f51c5972ed53d98ccae3c\", \"timestamp_utc\": \"2026-12-12T14:32:01+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action\": {\"altitude_m\": 5.0, \"type\": \"takeoff\"}, \"executor\": \"mavsdk\", \"sequence\": 1}, \"event\": \"action_started\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"f889de85b026e9f48298e77b0aecaa873852315103168d44efd04c2f7d14214d\", \"record_sha256\": \"e71568bd768a94407b84f3f23835fdb5d79d4395048040c066abc5d64cbee77e\", \"timestamp_utc\": \"2026-12-12T14:32:02+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"bound\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"frame_id\": \"home_ned_v1\", \"home_sha256\": \"28a16c700a5bfe2a9bd093beb6a408ff461501a80e201dcec71c4b8e5f33d212\", \"live\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"phase\": \"post_arm\", \"within_tolerance\": true}, \"event\": \"home_check\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"8d0875a08f0462ee7d30744e9028dd165b68d0d3a88d3e39c255efc5c5adb327\", \"record_sha256\": \"6581e998b9c2edf675cd800af6d0007e669f68d52a7313550356f72c26203af2\", \"timestamp_utc\": \"2026-12-12T14:32:03+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action_type\": \"takeoff\", \"executor\": \"mavsdk\", \"sequence\": 1}, \"event\": \"action_completed\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"277b88266c77d9e640bc728e6b67ab13b3f0907d98e814b119fce11579606f7f\", \"record_sha256\": \"a0dcc7d7251fb5581b59aa73fcd0e29ce2cd315b8fea7a65db22072970682e43\", \"timestamp_utc\": \"2026-12-12T14:32:09+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action\": {\"duration_seconds\": 10, \"type\": \"hold\"}, \"executor\": \"mavsdk\", \"sequence\": 2}, \"event\": \"action_started\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"65f0a536c4ce7dc03fb8cb67b475044f16356ef43a1d8ed82a4aa38c1fddcf0b\", \"record_sha256\": \"37a4715a02376fe38517bd8f02ee60bd77e36466379eb8261053e8d76941aeeb\", \"timestamp_utc\": \"2026-12-12T14:32:10+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action_type\": \"hold\", \"executor\": \"mavsdk\", \"sequence\": 2}, \"event\": \"action_completed\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"557e60234edc622d27e7e789060cf8b27e7aea08b50b253beaf6744529753ebd\", \"record_sha256\": \"0165cbb4be91c67839b154c517d0c94c6d085ab66320056298ce7ed2e0bf35fd\", \"timestamp_utc\": \"2026-12-12T14:32:20+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action\": {\"type\": \"land\"}, \"executor\": \"mavsdk\", \"sequence\": 3}, \"event\": \"action_started\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"7ebb780d5baf78a3751b8d5d10f39ba0ad499c530ca4b656710005ec85990fb4\", \"record_sha256\": \"fd761578fa87701594be92ebf10589bec697fdb1fef2ae094a2ff5bb1eb064c5\", \"timestamp_utc\": \"2026-12-12T14:32:21+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action_type\": \"land\", \"executor\": \"mavsdk\", \"sequence\": 3}, \"event\": \"action_completed\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"131e58ea89c1ad0ce274a4173569796ab792922571870d9a8043c2ffb2fcdd48\", \"record_sha256\": \"517b9c03da2f7a3812cb1a63e57314f5cdbad32049d2a1da6f9e8c2a57d1a356\", \"timestamp_utc\": \"2026-12-12T14:32:29+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"executor\": \"mavsdk\"}, \"event\": \"mission_completed\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"810f5f2ba77e64d54332c4a211f68acbffdc2d86a8bf1ce5a73b9fd9c73677a9\", \"record_sha256\": \"aeac187ff84ad0fdde047aa2e487825207a54760cfa8574ed118dd2b38763aeb\", \"timestamp_utc\": \"2026-12-12T14:32:30+00:00\"}\n"],"head":"4874d8239938294c109248bb20779e9fadebc2ada083dd76183fee9964274e31","checkpoint":10},{"rows":["{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"command\": \"run\", \"executor\": \"mavsdk\", \"exit_code\": 4, \"message\": \"Approval nonce has already been used.\", \"mission_sha256\": \"3fd98a9072b520e95cdb9dfcfb9d9a1ed89b051667d3addbb0328b509ee07281\", \"reason_code\": \"approval_replay\"}, \"event\": \"mission_rejected\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"record_sha256\": \"de247524e665e42acfa30c7d955d9b0f27179138238741e5ea4db88b70c0cc01\", \"timestamp_utc\": \"2026-12-12T14:33:08+00:00\"}\n"],"head":"be556a0e1fe2c38df8d46840c8d570b701e2692911fffa8e260025436549a5da","checkpoint":null},{"rows":["{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"description\": \"Take off to five meters, hold for ten seconds, and land. Restricted MAVSDK simulation example.\", \"executor\": \"mavsdk\", \"system_address\": \"simulation\"}, \"event\": \"mission_started\", \"mission_id\": \"409f75f1-78ac-41e1-acfe-e4d8490c618c\", \"previous_sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"record_sha256\": \"88e708971047d8f18cfd37116665a0636d0c40a0e0f8d5fcf34b345d4271f261\", \"timestamp_utc\": \"2026-12-12T14:45:00+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"bound\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"frame_id\": \"home_ned_v1\", \"home_sha256\": \"28a16c700a5bfe2a9bd093beb6a408ff461501a80e201dcec71c4b8e5f33d212\", \"live\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"phase\": \"pre_arm\", \"within_tolerance\": true}, \"event\": \"home_check\", \"mission_id\": \"409f75f1-78ac-41e1-acfe-e4d8490c618c\", \"previous_sha256\": \"f46f7acf1511db770c37d58efeb93814d092c22e88ed83f724b46654f5f5875f\", \"record_sha256\": \"e769a56c5e533b9ec72d21f8179d6aa16d1e2e0ca095361a099544f7948a9fbd\", \"timestamp_utc\": \"2026-12-12T14:45:01+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action\": {\"altitude_m\": 5.0, \"type\": \"takeoff\"}, \"executor\": \"mavsdk\", \"sequence\": 1}, \"event\": \"action_started\", \"mission_id\": \"409f75f1-78ac-41e1-acfe-e4d8490c618c\", \"previous_sha256\": \"92f8f2aa07a7fc395146d770982a67f8e9db8d31ca648d603b872a4a69dec7bb\", \"record_sha256\": \"bd9fdb9ecf88dc02f931850e6d517b444ea29e136ac32586b71bf1ca4883c79c\", \"timestamp_utc\": \"2026-12-12T14:45:02+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"bound\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"frame_id\": \"home_ned_v1\", \"home_sha256\": \"28a16c700a5bfe2a9bd093beb6a408ff461501a80e201dcec71c4b8e5f33d212\", \"live\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"phase\": \"post_arm\", \"within_tolerance\": true}, \"event\": \"home_check\", \"mission_id\": \"409f75f1-78ac-41e1-acfe-e4d8490c618c\", \"previous_sha256\": \"49ecde78bd7b1fbf7cea020ecfeda6e35271ca4d5676732ad29c8775ab9d17dd\", \"record_sha256\": \"f4e75b70efb6df382f159d817334e4b4d6f8324e8ad1ca8f036fbf431179fc60\", \"timestamp_utc\": \"2026-12-12T14:45:03+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action_type\": \"takeoff\", \"executor\": \"mavsdk\", \"sequence\": 1}, \"event\": \"action_completed\", \"mission_id\": \"409f75f1-78ac-41e1-acfe-e4d8490c618c\", \"previous_sha256\": \"94ff4999f4938f35a485a9ba49bbab7778324513076808070b787b3430175bce\", \"record_sha256\": \"0e85c99b41f40c7efe4bb2a2ce68078994fe42afb716dfd267cd0b08bce314b1\", \"timestamp_utc\": \"2026-12-12T14:45:09+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action\": {\"duration_seconds\": 10, \"type\": \"hold\"}, \"executor\": \"mavsdk\", \"sequence\": 2}, \"event\": \"action_started\", \"mission_id\": \"409f75f1-78ac-41e1-acfe-e4d8490c618c\", \"previous_sha256\": \"993a8dea768e6dfa0c9e23c3b92e13bfe53626fbf3e273da2efd949122d4f7c1\", \"record_sha256\": \"7d8bbbc76c7f9d8e881f37228c12ce045d6f57fcc7c429da2ba4faa1947ea7f3\", \"timestamp_utc\": \"2026-12-12T14:45:10+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"error\": \"Simulated hold failure\", \"executor\": \"mavsdk\", \"recovery_error_type\": null, \"recovery_status\": \"landing_confirmed\"}, \"event\": \"mission_failed\", \"mission_id\": \"409f75f1-78ac-41e1-acfe-e4d8490c618c\", \"previous_sha256\": \"841574f95fb0434c011daa5c23e97ca5651b1469d1ee5fa7aa3ef80a0c5a129a\", \"record_sha256\": \"790299c6c01b3bc06bb0972932ca2daa0b61e62f7aee553b021d94fda48225e3\", \"timestamp_utc\": \"2026-12-12T14:45:17+00:00\"}\n"],"head":"7963d439c5c04e97933e5fd8473dfd0cedcc35b1ab203650f63441fa0cc897ed","checkpoint":7},{"rows":["{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"description\": \"Take off to five meters, hold for ten seconds, and land. Restricted MAVSDK simulation example.\", \"executor\": \"mavsdk\", \"system_address\": \"simulation\"}, \"event\": \"mission_started\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"record_sha256\": \"9c07b713e849a0df78047188aa9f7d4b5d82bc3ac570956e817a16516235f4a6\", \"timestamp_utc\": \"2026-12-12T14:32:00+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"bound\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"frame_id\": \"home_ned_v1\", \"home_sha256\": \"28a16c700a5bfe2a9bd093beb6a408ff461501a80e201dcec71c4b8e5f33d212\", \"live\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"phase\": \"pre_arm\", \"within_tolerance\": true}, \"event\": \"home_check\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"08397a28262629dbd8bfb5834964745da337520a1ff11843d41d43b6a23bdd96\", \"record_sha256\": \"8402941badd15fbd6afb159407a7868740ad2487c67f51c5972ed53d98ccae3c\", \"timestamp_utc\": \"2026-12-12T14:32:01+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action\": {\"altitude_m\": 8.0, \"type\": \"takeoff\"}, \"executor\": \"mavsdk\", \"sequence\": 1}, \"event\": \"action_started\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"f889de85b026e9f48298e77b0aecaa873852315103168d44efd04c2f7d14214d\", \"record_sha256\": \"e71568bd768a94407b84f3f23835fdb5d79d4395048040c066abc5d64cbee77e\", \"timestamp_utc\": \"2026-12-12T14:32:02+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"bound\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"frame_id\": \"home_ned_v1\", \"home_sha256\": \"28a16c700a5bfe2a9bd093beb6a408ff461501a80e201dcec71c4b8e5f33d212\", \"live\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"phase\": \"post_arm\", \"within_tolerance\": true}, \"event\": \"home_check\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"8d0875a08f0462ee7d30744e9028dd165b68d0d3a88d3e39c255efc5c5adb327\", \"record_sha256\": \"6581e998b9c2edf675cd800af6d0007e669f68d52a7313550356f72c26203af2\", \"timestamp_utc\": \"2026-12-12T14:32:03+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action_type\": \"takeoff\", \"executor\": \"mavsdk\", \"sequence\": 1}, \"event\": \"action_completed\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"277b88266c77d9e640bc728e6b67ab13b3f0907d98e814b119fce11579606f7f\", \"record_sha256\": \"a0dcc7d7251fb5581b59aa73fcd0e29ce2cd315b8fea7a65db22072970682e43\", \"timestamp_utc\": \"2026-12-12T14:32:09+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action\": {\"duration_seconds\": 10, \"type\": \"hold\"}, \"executor\": \"mavsdk\", \"sequence\": 2}, \"event\": \"action_started\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"65f0a536c4ce7dc03fb8cb67b475044f16356ef43a1d8ed82a4aa38c1fddcf0b\", \"record_sha256\": \"37a4715a02376fe38517bd8f02ee60bd77e36466379eb8261053e8d76941aeeb\", \"timestamp_utc\": \"2026-12-12T14:32:10+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action_type\": \"hold\", \"executor\": \"mavsdk\", \"sequence\": 2}, \"event\": \"action_completed\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"557e60234edc622d27e7e789060cf8b27e7aea08b50b253beaf6744529753ebd\", \"record_sha256\": \"0165cbb4be91c67839b154c517d0c94c6d085ab66320056298ce7ed2e0bf35fd\", \"timestamp_utc\": \"2026-12-12T14:32:20+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action\": {\"type\": \"land\"}, \"executor\": \"mavsdk\", \"sequence\": 3}, \"event\": \"action_started\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"7ebb780d5baf78a3751b8d5d10f39ba0ad499c530ca4b656710005ec85990fb4\", \"record_sha256\": \"fd761578fa87701594be92ebf10589bec697fdb1fef2ae094a2ff5bb1eb064c5\", \"timestamp_utc\": \"2026-12-12T14:32:21+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action_type\": \"land\", \"executor\": \"mavsdk\", \"sequence\": 3}, \"event\": \"action_completed\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"131e58ea89c1ad0ce274a4173569796ab792922571870d9a8043c2ffb2fcdd48\", \"record_sha256\": \"517b9c03da2f7a3812cb1a63e57314f5cdbad32049d2a1da6f9e8c2a57d1a356\", \"timestamp_utc\": \"2026-12-12T14:32:29+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"executor\": \"mavsdk\"}, \"event\": \"mission_completed\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"810f5f2ba77e64d54332c4a211f68acbffdc2d86a8bf1ce5a73b9fd9c73677a9\", \"record_sha256\": \"aeac187ff84ad0fdde047aa2e487825207a54760cfa8574ed118dd2b38763aeb\", \"timestamp_utc\": \"2026-12-12T14:32:30+00:00\"}\n"],"failed":3}]
+  </script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    // Seeded alpine illustration. Draw once per resize, independently of playback.
+    function landscape() {
+      const canvas = $("sky"),
+        w = canvas.clientWidth,
+        h = canvas.clientHeight,
+        d = Math.min(2, devicePixelRatio);
+      canvas.width = w * d;
+      canvas.height = h * d;
+      const g = canvas.getContext("2d");
+      g.scale(d, d);
+      let seed = 47;
+      const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      function gradient(stops) {
+        const a = g.createLinearGradient(0, 0, 0, h);
+        for (const [i, c] of stops) a.addColorStop(i, c);
+        return a;
+      }
+      function dot(x, y, r, c) {
+        g.fillStyle = c;
+        g.beginPath();
+        g.arc(x, y, r, 0, 7);
+        g.fill();
+      }
+      g.fillStyle = gradient([
+        [0, "#081727"],
+        [0.27, "#18506b"],
+        [0.48, "#80bbb9"],
+        [0.63, "#ffbc94"],
+        [0.72, "#f69a84"],
+        [1, "#14273a"],
+      ]);
+      g.fillRect(0, 0, w, h);
+      const sx = 0.73 * w,
+        sy = 0.365 * h;
+      let glow = g.createRadialGradient(sx, sy, 0, sx, sy, h * 0.55);
+      glow.addColorStop(0, "#ffbd8f8c");
+      glow.addColorStop(1, "#ff8a6900");
+      g.fillStyle = glow;
+      g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 300; i++)
+        dot(
+          rand() * w,
+          rand() * h * 0.43,
+          rand() ** 4 * 1.1 + 0.15,
+          "#e2ffff99",
+        );
+      dot(sx, sy, h * 0.096, "#ffdfb1");
+      for (let i = 0; i < 120; i++) {
+        let x = rand() * w,
+          y = (0.36 + rand() * 0.21) * h;
+        g.fillStyle = "#ffe4c728";
+        g.fillRect(x, y, rand() * w * 0.14, rand() * 1.6);
+      }
+      function pine(x, y, s, c) {
+        g.fillStyle = c;
+        g.fillRect(x - s * 0.008, y - s, s * 0.016, s);
+        for (let i = 0; i < 9; i++) {
+          let a = (0.05 + i * 0.089) * s,
+            b = (0.025 + i * 0.017) * s;
+          g.beginPath();
+          g.moveTo(x, y - s + a - 0.08 * s);
+          for (let j = 1; j <= 6; j++)
+            g.lineTo(
+              x + ((b * j) / 6) * (0.7 + rand() * 0.5),
+              y - s + a + j * 0.029 * s + rand() * s * 0.04,
+            );
+          g.lineTo(x, y - s + a + 0.13 * s);
+          g.lineTo(x - b, y - s + a + 0.19 * s);
+          g.closePath();
+          g.fill();
+        }
+      }
+      const water = Math.round(h * 0.745);
+      function ridge(points, color, trees) {
+        let noise = 0,
+          rough = 0;
+        for (let x = 0; x < w; x++) {
+          let k = (x / w) * (points.length - 1),
+            i = Math.floor(k);
+          noise = noise * 0.97 + (rand() - 0.5) * 3;
+          rough = 0.68 * rough + (rand() - 0.5) * 1.8;
+          let y =
+            h * (points[i] + (points[i + 1] - points[i]) * (k - i)) +
+            noise +
+            rough;
+          g.fillStyle = color;
+          g.fillRect(x, y, 1, Math.max(0, water - y + 1));
+          if (trees && x % 3 === 0)
+            pine(x, y + 3, trees * (0.3 + rand()), color);
+        }
+      }
+      ridge(
+        [
+          0.42, 0.46, 0.39, 0.5, 0.44, 0.36, 0.45, 0.49, 0.54, 0.49, 0.55, 0.51,
+          0.56, 0.44, 0.41, 0.48,
+        ],
+        "#547890",
+        0,
+      );
+      ridge(
+        [
+          0.36, 0.43, 0.49, 0.44, 0.52, 0.55, 0.59, 0.56, 0.52, 0.57, 0.61,
+          0.57, 0.51, 0.49, 0.42,
+        ],
+        "#315c73",
+        0,
+      );
+      ridge(
+        [
+          0.44, 0.49, 0.54, 0.55, 0.61, 0.62, 0.65, 0.63, 0.66, 0.6, 0.55, 0.49,
+          0.46,
+        ],
+        "#20455b",
+        5,
+      );
+      ridge(
+        [0.5, 0.56, 0.62, 0.65, 0.68, 0.7, 0.71, 0.68, 0.65, 0.6, 0.56],
+        "#103245",
+        10,
+      );
+      for (let i = 0; i < 54; i++)
+        dot(
+          (0.55 + rand() * 0.24) * w,
+          water - rand() * 10,
+          rand() * 1.2,
+          "#ffd195",
+        );
+      g.save();
+      g.translate(0, h);
+      g.scale(1, -1);
+      g.drawImage(
+        canvas,
+        0,
+        Math.round((water - (h - water) * 1.7) * d),
+        w * d,
+        (h - water) * 1.7 * d,
+        0,
+        0,
+        w,
+        h - water,
+      );
+      g.restore();
+      g.fillStyle = "#26607477";
+      g.fillRect(0, water, w, h - water);
+      for (let i = 0; i < 850; i++) {
+        let x = rand() * w,
+          y = water + rand() * (h - water);
+        g.fillStyle =
+          Math.abs(x - sx) < rand() * w * 0.11
+            ? "#ffcc9180"
+            : rand() > 0.5
+              ? "#9bdbda47"
+              : "#02172855";
+        g.fillRect(x, y, rand() * w * 0.044, rand() * 1.6);
+      }
+      for (let side = 0; side < 2; side++)
+        for (let i = 0; i < w * 0.25; i += 2) {
+          let y = water + 5 + (h - water) * (i / (w * 0.25)) ** 1.8 + (rand() - 0.5) * 4,
+            x = side ? w - i : i;
+          g.fillStyle = "#081d2a";
+          g.fillRect(x - 1, y, 3, h - y);
+          pine(
+            x,
+            y + 3,
+            7 + (1 - i / (w * 0.25)) ** 2 * (30 + rand() * 65),
+            "#081d2a",
+          );
+        }
+      for (let side = 0; side < 2; side++)
+        for (let i = 0; i < 14; i++) {
+          let x = rand() ** 2 * w * 0.19;
+          pine(
+            side ? w - x : x,
+            h + 9,
+            (1 - x / (w * 0.23)) * (0.18 + rand() * 0.36) * h,
+            "#05141f",
+          );
+        }
+      g.fillStyle = gradient([
+        [0, "#03112091"],
+        [0.25, "#080f1700"],
+        [0.68, "#080f1700"],
+        [1, "#050e18fa"],
+      ]);
+      g.fillRect(0, 0, w, h);
+    }
+    new ResizeObserver(landscape).observe($("sky"));
+    const samples = JSON.parse($("samples").textContent);
+    const names = {
+      mission_started: "Mission started",
+      mission_completed: "Mission completed",
+      mission_failed: "Hold failed",
+      mission_rejected: "Replay rejected",
+    };
+    function describe(r) {
+      const d = r.details;
+      if (r.event === "home_check")
+        return "Home check · " + d.phase.replace("_", "-");
+      if (names[r.event]) return names[r.event];
+      return (
+        { takeoff: "Takeoff", hold: "Hold", land: "Landing" }[
+          d.action_type || d.action.type
+        ] +
+        " " +
+        r.event.slice(7)
+      );
+    }
+    const stamp = (t) => "00:" + String(Math.floor(t)).padStart(2, "0");
+    let sample, rows, times, end, t, at, frame, last;
+    function pause() {
+      cancelAnimationFrame(frame);
+      frame = null;
+      $("glyph").setAttribute("d", "M5 2L18 10L5 18Z");
+      $("play").setAttribute("aria-label", "Play");
+    }
+    function tick(now) {
+      t = Math.min(end, t + ((now - last) * Number($("speed").value)) / 1000);
+      last = now;
+      render();
+      if (t >= end) pause();
+      else frame = requestAnimationFrame(tick);
+    }
+    function jump(s) {
+      pause();
+      t = s;
+      render();
+    }
+    function render() {
+      const idx = times.filter((x) => x <= t).length - 1;
+      if (at !== idx) {
+        at = idx;
+        [...$("events").children].forEach((b, i) => {
+          b.classList.toggle("done", i <= at);
+          b.setAttribute("aria-current", String(i === at));
+        });
+        $("phase").textContent = describe(rows[at]);
+        $("prev").disabled = at === 0;
+        $("next").disabled = at === rows.length - 1;
+      }
+      $("clock").textContent =
+        new Date(Date.parse(rows[0].timestamp_utc) + Math.floor(t) * 1000)
+          .toISOString()
+          .slice(11, 19) + " UTC";
+      $("seek").value = t;
+      $("fill").style.width = (end ? (t / end) * 100 : 0) + "%";
+      $("duration").textContent = stamp(t) + " / " + stamp(end);
+      // Only illustrate the intact action sequences. No position samples exist.
+      const level = Math.max(0, Math.min(1, (t - 2) / 7, (29 - t) / 8));
+      $("craft").style.top = 67 - 34 * level + "%";
+      $("craft").style.display =
+        !end || sample.failed || rows[at].event === "mission_failed"
+          ? "none"
+          : "block";
+    }
+    function load() {
+      pause();
+      at = -1;
+      const n = $("scenario").selectedIndex;
+      sample = samples[n];
+      rows = sample.rows.map((s) => JSON.parse(s));
+      times = rows.map(
+        (r) =>
+          (Date.parse(r.timestamp_utc) - Date.parse(rows[0].timestamp_utc)) /
+          1000,
+      );
+      end = times.at(-1);
+      $("seek").max = end;
+      $("seek").disabled = $("play").disabled = $("speed").disabled = !end;
+      $("events").replaceChildren();
+      $("dots").replaceChildren();
+      rows.forEach((r, i) => {
+        const b = document.createElement("button"),
+          clock = document.createElement("time"),
+          dot = document.createElement("i");
+        b.className = "event";
+        clock.textContent = stamp(times[i]);
+        b.append(document.createElement("i"), describe(r), clock);
+        b.onclick = () => jump(times[i]);
+        $("events").append(b);
+        dot.style.left = (end ? (times[i] * 100) / end : 0) + "%";
+        $("dots").append(dot);
+      });
+      $("count").textContent = rows.length + (end ? " events" : " event");
+      $("status").textContent = [
+        "Mission replay",
+        "Approval replay",
+        "Failure replay",
+        "Altered log",
+      ][n];
+      $("outcome").textContent = [
+        "Completed",
+        "Rejected",
+        "Failed · Landed",
+        "Untrusted",
+      ][n];
+      $("outcome").className = n ? "warn" : "good";
+      $("check").textContent = sample.failed
+        ? "Break at line 3"
+        : sample.checkpoint
+          ? "Checkpoint matched"
+          : "No checkpoint";
+      $("check").className = sample.checkpoint ? "good" : "warn";
+      $("total").textContent = end ? end + " seconds" : "Single event";
+      $("label").textContent = [
+        "Target",
+        "Exit code",
+        "Target",
+        "Edited target",
+      ][n];
+      $("alt").textContent = end
+        ? rows[2].details.action.altitude_m + " m"
+        : rows[0].details.exit_code;
+      jump([12, 0, 17, 2][n]);
+    }
+    $("scenario").onchange = load;
+    $("play").onclick = () => {
+      if (frame) return pause();
+      if (t >= end) {
+        t = 0;
+        render();
+      }
+      $("glyph").setAttribute("d", "M4 3H8V17H4ZM12 3H16V17H12Z");
+      $("play").setAttribute("aria-label", "Pause");
+      last = performance.now();
+      frame = requestAnimationFrame(tick);
+    };
+    $("prev").onclick = () => jump(times[at - 1]);
+    $("next").onclick = () => jump(times[at + 1]);
+    $("seek").oninput = (e) => jump(Number(e.target.value));
+    function show(title, note, body = "") {
+      pause();
+      $("title").textContent = title;
+      $("note").textContent = note;
+      $("record").hidden = !body;
+      $("record").textContent = body;
+      $("info").showModal();
+    }
+    $("inspect").onclick = () =>
+      show(
+        "Line " + (at + 1) + " · " + describe(rows[at]),
+        "Formatted synthetic record. " +
+          (sample.failed
+            ? "This file fails its integrity check at line 3."
+            : "The original line is available in Evidence Inspector."),
+        JSON.stringify(rows[at], null, 2),
+      );
+    $("guide").onclick = () =>
+      show(
+        "About mission replay",
+        "Choose a scenario and select any event to inspect its record. Play resumes from the selected time. The aircraft illustrates a scripted takeoff, hold and landing. The scene and motion are fictional. Target height comes from the sample action. A rejection has no flight to play. The altered sample changes 5 m to 8 m on line 3, so motion is hidden. Integrity results come from the built-in Python examples. This page cannot verify external files, authorize actions or execute missions.",
+      );
+    load();
+  </script>
+</html>

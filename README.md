@@ -6,6 +6,10 @@ Nightjar is a simulation-only research project about separating AI proposals fro
 
 **Start with [Nightjar Observatory](clients/atak-plugin/offline-demo.html):** Download the HTML file and open it locally. It uses three fictional report-export examples to show why a policy result is not an approval. It never connects to a service or carries out a request.
 
+**[Watch Mission Replay](clients/observatory/replay.html)** in a JavaScript-enabled browser after downloading the raw HTML. Scrub through four synthetic examples and select a timeline event to inspect the record. The landscape and aircraft motion are illustrations. Integrity results come from the same precomputed examples as the Evidence Inspector.
+
+[![Mission Replay with a simulated hold over a mountain lake](docs/assets/mission-replay.jpg)](clients/observatory/replay.html)
+
 **[Open the Evidence Inspector](clients/observatory/inspector.html)** by downloading the raw HTML file and opening it in a browser with JavaScript enabled. Script-free viewers show a static mission timeline and one expanded JSON record. Choose **Show edit** to see how a changed altitude affects line 3, then **View original** to compare. The replay and failure samples show how a consistent log can record a refusal or a failed mission.
 
 **Open JSONL** reads one local mission log or rejection ledger in memory. Use **Guide → Save sample JSONL** to try this with a fictional case. Each import starts **Unverified**. Select **Verify file** to check every line of a v1 chain locally with Web Crypto. Try saving and reopening the edited sample to find the first break at line 3.
