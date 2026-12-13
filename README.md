@@ -135,11 +135,13 @@ Follow the [simulation host guide](docs/key-custody.md#supervised-in-process-sim
 to set up a separate disposable installation and sign the example. Then run
 
 ```sh
-nightjar run missions/mavsdk_simulation_mission.json --executor mavsdk --in-process \
+nightjar run missions/mavsdk_simulation_mission.json --executor mavsdk-sim --in-process \
   --approval-file "$HOME/nightjar-approvals/review-01.json"
 ```
 
-Without explicit opt-in the MAVSDK request is refused before reservation.
+The signed executor must be `mavsdk-sim` and the CLI requires explicit
+`--in-process` opt-in. Earlier `mavsdk` approvals require fresh review and
+signing. Their signatures remain available for offline inspection.
 The model exercises authorization, home checks, recovery and audit logic.
 It has no vehicle connection, physics engine or external command queue.
 

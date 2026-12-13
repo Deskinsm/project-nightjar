@@ -45,7 +45,7 @@ class PayloadV2(ApprovalPayload):
     approval_version: Literal["nightjar-approval-v2"]
     installation_id: str = Field(min_length=36, max_length=36)
     key_id: str = Field(pattern=r"^[0-9a-f]{64}$")
-    executor: Literal["dry-run", "mavsdk"]
+    executor: Literal["dry-run", "mavsdk-sim"]
 
     @model_validator(mode="after")
     def check_bindings(self) -> PayloadV2:
@@ -67,6 +67,17 @@ class EnvelopeV2(SignedApproval):
     payload: PayloadV2
 
 
+class _HistoricalPayload(PayloadV2):
+    """Previous v2 name, accepted only for read-only signature inspection."""
+
+    executor: Literal["mavsdk"]
+
+
+class _ArchiveEnvelope(SignedApproval):
+    model_config = ConfigDict(strict=True)
+    payload: PayloadV2 | _HistoricalPayload
+
+
 def unique_fields(pairs: list[tuple]) -> dict:
     result = dict(pairs)
     if len(result) != len(pairs):
@@ -74,20 +85,28 @@ def unique_fields(pairs: list[tuple]) -> dict:
     return result
 
 
-def parse_approval(data: bytes) -> EnvelopeV2:
+def _decode(data: bytes) -> dict:
     if not isinstance(data, bytes) or len(data) > 8192:
         raise ApprovalError("Expected at most 8192 bytes of approval JSON")
     try:
-        return EnvelopeV2.model_validate(
-            json.loads(data.decode("utf-8"), object_pairs_hook=unique_fields)
-        )
+        return json.loads(data.decode("utf-8"), object_pairs_hook=unique_fields)
+    except (ValueError, RecursionError) as exc:
+        raise ApprovalError("Invalid v2 approval") from exc
+
+
+def parse_approval(data: bytes) -> EnvelopeV2:
+    try:
+        return EnvelopeV2.model_validate(_decode(data))
     except (ValueError, RecursionError) as exc:
         raise ApprovalError("Invalid v2 approval") from exc
 
 
 def inspect_signature(data: bytes, archived_key: Ed25519PublicKey) -> None:
     """Check historical signature and fingerprint only, even for expired or retired keys."""
-    envelope = parse_approval(data)
+    try:
+        envelope = _ArchiveEnvelope.model_validate(_decode(data))
+    except ValueError as exc:
+        raise ApprovalError("Invalid archived approval") from exc
     if fingerprint(archived_key) != envelope.payload.key_id:
         raise ApprovalError("Archived key mismatch")
     verify_signature(envelope.payload, envelope.signature_b64, archived_key)
@@ -126,7 +145,7 @@ def _reserve(db: sqlite3.Connection, payload: PayloadV2) -> None:
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger'").fetchone():
         raise RegistryError("Unexpected registry trigger")
     now = time()
-    minimum = MAVSDK_RESERVE_SECONDS if payload.executor == "mavsdk" else 0
+    minimum = MAVSDK_RESERVE_SECONDS if payload.executor == "mavsdk-sim" else 0
     if not (payload.issued_at_unix <= now + 30 and payload.expires_at_unix - now > minimum):
         raise ApprovalError("Insufficient remaining lifetime or future issuance")
     result = db.execute(

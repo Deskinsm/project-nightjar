@@ -33,7 +33,7 @@ from nightjar.simulation import Simulation
 from nightjar.supervised_run import AdmissionHost, _Reservation, parse_mission
 from nightjar.supervisor import StopReport
 
-MAVSDK_EXECUTOR_NAME = "mavsdk"
+MAVSDK_EXECUTOR_NAME = "mavsdk-sim"
 
 
 class MavsdkExecutorError(RuntimeError):

@@ -117,7 +117,7 @@ def build_approval(
     private_key: Ed25519PrivateKey,
     mission: Mission,
     limits: PolicyLimits | None = None,
-    executor: str = "mavsdk",
+    executor: str = "mavsdk-sim",
     nonce: str | None = None,
     home=DEFAULT_HOME,
 ) -> tuple[Ed25519PrivateKey, ApprovalPayload]:
@@ -723,7 +723,7 @@ def test_unsupported_action_does_not_consume_approval(tmp_path) -> None:
         registry=executor.host._registry,
         mission=mission,
         limits=executor.limits,
-        expected_executor="mavsdk",
+        expected_executor="mavsdk-sim",
     )
     assert verified == EnvelopeV2.model_validate_json(approval).payload
 

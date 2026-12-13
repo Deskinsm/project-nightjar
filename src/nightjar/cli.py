@@ -56,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     approve.add_argument("mission", type=Path)
     approve.add_argument("--home", type=Path, required=True, help="Trusted telemetry snapshot.")
-    approve.add_argument("--executor", choices=("dry-run", "mavsdk"), required=True)
+    approve.add_argument("--executor", choices=("dry-run", "mavsdk-sim"), required=True)
     approve.add_argument("--installation-id", required=True, help="Administrator-confirmed UUID.")
     approve.add_argument(
         "--key-id", required=True, help="Independently confirmed full fingerprint."
@@ -106,7 +106,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("mission", type=Path)
     run.add_argument(
         "--executor",
-        choices=("dry-run", "mavsdk"),
+        choices=("dry-run", "mavsdk-sim", "mavsdk"),
         required=True,
         help="Executor authorized by the signed approval.",
     )
@@ -211,9 +211,9 @@ def main() -> int:
     if not PolicyEngine(PolicyLimits()).evaluate(mission).approved:
         print("Mission violates policy.")
         return reject(Rejection.POLICY_VIOLATION)
-    if (args.executor == "mavsdk") != args.in_process:
+    if args.executor == "mavsdk" or (args.executor == "mavsdk-sim") != args.in_process:
         print(
-            "Only --executor mavsdk with --in-process can use the simulation model. PX4 disabled."
+            "Only --executor mavsdk-sim with --in-process can use the simulation model. PX4 disabled."
         )
         return reject(Rejection.EXECUTOR_DISABLED)
     try:

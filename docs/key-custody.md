@@ -513,7 +513,7 @@ the snapshot is at `$HOME/home.json` and the key is from the example above.
 ```sh
 mkdir -m 700 "$HOME/nightjar-approvals"
 nightjar approve missions/mavsdk_simulation_mission.json \
-  --home "$HOME/home.json" --executor mavsdk \
+  --home "$HOME/home.json" --executor mavsdk-sim \
   --installation-id "$INSTALLATION_ID" --key-id "$KEY_ID" \
   --private-key "$HOME/nightjar-keys/reviewer-01/private.pem" \
   --output "$HOME/nightjar-approvals/review-01.json"
@@ -544,7 +544,7 @@ nightjar approve missions/mavsdk_simulation_mission.json \
    uncertain output and account for its lifetime before issuing another.
 
 The default is 120 seconds. Use `--ttl-seconds` for 1–300 seconds with
-`dry-run`, or 120–300 with `mavsdk`. The latter only supports takeoff,
+`dry-run`, or 120–300 with `mavsdk-sim`. The latter only supports takeoff,
 hold and land. At the default, **less than 20 seconds** are available to
 reserve a MAVSDK simulation approval. The command reports both UTC deadlines.
 Phase 4 must enforce dispatch timing and replace the old authorization path.
@@ -705,10 +705,23 @@ enable after a session closes.
 ## Supervised in-process simulation
 
 Use a **dedicated disposable installation** with its own registry and key.
-The v2 executor name is `mavsdk`. The `--in-process` CLI flag selects the
-model and is separate from the signature. Never reuse this installation,
-keys or envelopes for a future external adapter. The simulation uses no SDK
-and issues no external commands. Its fixed home is synthetic.
+The signed v2 executor is `mavsdk-sim`. The CLI also requires `--in-process`.
+Neither changing the flag nor editing the envelope can transfer authority.
+Earlier v2 `mavsdk` signatures remain inspectable offline. Obtain a fresh
+approval for the model. Keep that old name archive-only in v2, including
+when adding a future external adapter. Use a distinct signed identity and
+separate installation for any future transport. The model has a synthetic
+home and issues no external commands.
+
+**One active host session per installation.** The startup stop and enable
+cycle replaces the registry session. Starting a simulation host this way
+invalidates an existing dry-run session on that installation and vice versa.
+Use separate registries and control directories to run the two concurrently.
+To switch on one installation, drain the old host, close its listener and
+complete a fresh stop, publish and explicit enable cycle.
+
+The v1 `verify_and_consume_approval` and `SQLiteNonceStore` helpers remain
+for compatibility tests only. They do not authorize dispatch.
 
 1. Follow the administrator setup above. Generate the model snapshot in a
    fresh file before [human review](#offline-human-approval).
@@ -737,7 +750,7 @@ and issues no external commands. Its fixed home is synthetic.
    listens, submit from a second terminal.
 
    ```sh
-   nightjar run missions/mavsdk_simulation_mission.json --executor mavsdk --in-process \
+   nightjar run missions/mavsdk_simulation_mission.json --executor mavsdk-sim --in-process \
      --approval-file "$HOME/nightjar-approvals/review-01.json"
    ```
 

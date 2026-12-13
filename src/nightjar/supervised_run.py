@@ -80,7 +80,7 @@ class AdmissionHost(Supervisor):
         envelope = parse_approval(data)
         expires = envelope.payload.expires_at_unix
         # Bound the monotonic window even before authenticating the claimed expiry.
-        cap = MAVSDK_RESERVE_SECONDS if executor == "mavsdk" else 330
+        cap = MAVSDK_RESERVE_SECONDS if executor == "mavsdk-sim" else 330
         now = time.time()
         if expires > now + 330:
             raise ApprovalError("Expiry beyond maximum lifetime and clock skew")
@@ -237,7 +237,7 @@ def _bind(server: socket.socket, path: Path) -> None:
 def listener(host: AdmissionHost, session: StopReport) -> Iterator[Callable[[], None]]:
     """Bind once inside an owner-only directory. Never remove an existing endpoint."""
     path = _endpoint()
-    if host.executor == "mavsdk":
+    if host.executor == "mavsdk-sim":
         path = path.with_name("simulation.sock")
     with ExitStack() as stack:
         parent = _private_parent(stack, path)

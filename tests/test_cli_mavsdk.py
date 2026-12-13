@@ -64,7 +64,7 @@ def c(tmp_path, ledger, monkeypatch):
     body = build_approval_payload(
         mission=mission,
         limits=PolicyLimits(),
-        executor="mavsdk",
+        executor="mavsdk-sim",
         home=simulation_home(),
         ttl_seconds=300,
     )
@@ -90,7 +90,7 @@ def c(tmp_path, ledger, monkeypatch):
             "run",
             str(path),
             "--executor",
-            "mavsdk",
+            "mavsdk-sim",
             "--approval-file",
             str(approval),
             "--in-process",
@@ -315,3 +315,29 @@ def test_stop_after_takeoff_does_not_cancel_landing(c, monkeypatch):
     monkeypatch.setattr(c.model, "acknowledge_takeoff", stopped)
     assert run(c) == 0 and c.model.phase == "ground"
     assert c.host.handoffs == 2
+
+
+@pytest.mark.parametrize(
+    "executor,flag", [("mavsdk", True), ("mavsdk", False), ("mavsdk-sim", False), ("dry-run", True)]
+)
+def test_flag_cannot_select_a_different_executor(c, executor, flag, monkeypatch):
+    sys.argv[4] = executor
+    if not flag:
+        sys.argv.pop()
+    monkeypatch.setattr(
+        supervised_run, "submit", lambda *a, **kw: pytest.fail("unexpected submission")
+    )
+    assert cli.main() == 4 and reason(c) == "executor_disabled"
+    assert count(c) == 0 and not c.log.exists()
+
+
+def test_host_change_requires_new_session(c):
+    other = supervised_run.DryRunHost(c.registry)
+    saved = other.publish_stop(other.stop())
+    c.registry.enable(c.pin)
+    assert other.enable(saved, c.pin)
+    assert run(c) == 4 and reason(c) == "admission_closed"
+    assert not count(c)
+    reopen(c)
+    assert run(c) == 0
+    assert json.loads(c.log.read_text().splitlines()[0])["details"]["executor"] == "mavsdk-sim"

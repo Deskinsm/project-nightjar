@@ -147,7 +147,7 @@ def _review(
             f"Lifetime        {ttl} s from signing",
         ]
     )
-    if p.executor == "mavsdk":
+    if p.executor == "mavsdk-sim":
         lines.append("In-process model only. Use a dedicated simulation installation. No PX4.")
         lines.append(
             f"Reserve in less than {ttl - MAVSDK_RESERVE_SECONDS} s after signing. More than {MAVSDK_RESERVE_SECONDS} s must remain."
@@ -189,7 +189,7 @@ def _issue(args: Namespace, stack: ExitStack) -> None:
     decision = PolicyEngine(limits).evaluate(mission)
     if not decision.approved:
         raise Refusal("Policy rejected the mission.")
-    if args.executor == "mavsdk" and any(
+    if args.executor == "mavsdk-sim" and any(
         not isinstance(a, (TakeoffAction, HoldAction, LandAction)) for a in mission.actions
     ):
         raise Refusal("MAVSDK simulation supports only takeoff, hold and land.")
@@ -244,7 +244,7 @@ def _issue(args: Namespace, stack: ExitStack) -> None:
     except (OSError, ValueError, KeyboardInterrupt) as exc:
         raise Refusal("Output failed. Treat any new file as a potentially valid approval.") from exc
     deadline = payload.expires_at_unix - (
-        MAVSDK_RESERVE_SECONDS if payload.executor == "mavsdk" else 0
+        MAVSDK_RESERVE_SECONDS if payload.executor == "mavsdk-sim" else 0
     )
     print("Signed for simulation review. Supervised dry run or in-process simulation only.")
     print("Reserve before", datetime.fromtimestamp(deadline, timezone.utc).isoformat())
@@ -259,7 +259,7 @@ def run_approve(args: Namespace) -> int:
     if os.name != "posix" or not sys.stdin.isatty():
         print("Approval requires a private POSIX terminal.", file=sys.stderr)
         return 2
-    minimum = MAVSDK_RESERVE_SECONDS + 20 if args.executor == "mavsdk" else 1
+    minimum = MAVSDK_RESERVE_SECONDS + 20 if args.executor == "mavsdk-sim" else 1
     if not minimum <= args.ttl_seconds <= 300:
         print(f"Lifetime must be {minimum} to 300 seconds.", file=sys.stderr)
         return 2
