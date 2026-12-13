@@ -269,3 +269,50 @@ def test_interrupted_revocation_cannot_be_reversed(registry, monkeypatch):
 def test_unsupported_acl_fails_closed(tmp_path):
     with pytest.raises(RegistryError, match="ACL"):
         keys._private(tmp_path, directory=True)
+
+
+@pytest.mark.parametrize("operation", ["rotate", "revoke"])
+def test_first_durable_publish_is_stopped_with_intent(registry, monkeypatch, operation):
+    reg, _, old = registry
+    new = public()
+    publish = keys._publish
+
+    def interrupt(path, state):
+        publish(path, state)
+        raise OSError("interrupted after first publication")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(keys, "_publish", interrupt)
+        with pytest.raises(OSError, match="interrupted"):
+            if operation == "rotate":
+                rotate(reg, old, new)
+            else:
+                reg.revoke(old, operator="admin")
+    reopened = OfflineRegistry(reg.control.parent, reg.database)
+    with pytest.raises(RegistryError):
+        reopened.enable(old)
+    pending = reopened.pending()
+    assert pending is not None
+    assert pending.key_id == (fingerprint(new) if operation == "rotate" else None)
+    reopened.reconcile(pending)
+    assert reopened.inspect() == pending
+    with pytest.raises(RegistryError):
+        reopened.enable(old)
+
+
+def test_invalid_point_refused_at_enrollment_and_history_read(empty):
+    raw = bytes(32)
+    key = keys.Ed25519PublicKey.from_public_bytes(raw)
+    digest = hashlib.sha256(raw).hexdigest()
+    with pytest.raises(RegistryError, match="Ed25519"):
+        empty.provision(key, confirmed=digest, operator="admin")
+    assert not empty.database.exists()
+    first = public()
+    old = empty.provision(first, confirmed=fingerprint(first), operator="admin")
+    with pytest.raises(RegistryError, match="Ed25519"):
+        empty.rotate(old, key, confirmed=digest, operator="admin")
+    with closing(sqlite3.connect(empty.database)) as db:
+        db.execute("UPDATE key_changes SET public_key=?,new_id=?", (raw, digest))
+        db.commit()
+    with pytest.raises(RegistryError, match="Ed25519"):
+        empty.inspect()

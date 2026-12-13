@@ -19,6 +19,7 @@ from uuid import UUID, uuid4
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from pydantic import BaseModel, ConfigDict, Field
 
+from nightjar.key_validation import valid_ed25519_point
 from nightjar.locking import lock_exclusive
 from nightjar.replay import CONSUMED_APPROVALS_SQL
 from nightjar.security import canonical_json_bytes
@@ -58,7 +59,13 @@ class _Control(_Model):
 def fingerprint(key: Ed25519PublicKey) -> str:
     if not isinstance(key, Ed25519PublicKey):
         raise RegistryError("Expected an Ed25519 public key")
-    return hashlib.sha256(key.public_bytes_raw()).hexdigest()
+    return _validated_id(key.public_bytes_raw())
+
+
+def _validated_id(raw: bytes) -> str:
+    if not valid_ed25519_point(raw):
+        raise RegistryError("Invalid Ed25519 public point")
+    return hashlib.sha256(raw).hexdigest()
 
 
 def _confirm(key: Ed25519PublicKey, confirmed: str) -> bytes:
@@ -165,7 +172,7 @@ def _event(
     if not operator.strip() or len(operator) > 128 or not operator.isprintable():
         raise RegistryError("Invalid operator reference")
     old = previous.key_id if previous else None
-    new = hashlib.sha256(raw).hexdigest() if raw else None
+    new = _validated_id(raw) if raw is not None else None
     operation = "revoke" if raw is None else ("rotate" if old else "enroll")
     return (
         previous.generation + 1 if previous else 1,
@@ -181,9 +188,7 @@ def _event(
 
 def _advance(previous: Pin | None, row: tuple) -> Pin:
     generation, installation, _, _, key_id, raw, *rest = row
-    if raw is not None and (
-        not isinstance(raw, bytes) or len(raw) != 32 or hashlib.sha256(raw).hexdigest() != key_id
-    ):
+    if (raw is None) != (key_id is None) or (raw is not None and _validated_id(raw) != key_id):
         raise RegistryError("Stored public key mismatch")
     digest = hashlib.sha256()
     if previous:
@@ -319,8 +324,6 @@ class OfflineRegistry:
             state = self._load()
             if state.pending or state.current != expected:
                 raise RegistryError("Stale or pending change")
-            stopped = state.model_copy(update={"enabled": False})
-            _publish(self.control, stopped)
             intent = _Intent(
                 target=intended,
                 operator=operator,
@@ -337,7 +340,12 @@ class OfflineRegistry:
                     ).fetchone()
                 ):
                     raise RegistryError("Key previously enrolled")
-                _publish(self.control, stopped.model_copy(update={"pending": intent}))
+                # The first durable control write must distinguish a change
+                # from a plain stop. Keep the same transaction through insert
+                # so a second writer cannot invalidate the preflight checks.
+                _publish(
+                    self.control, state.model_copy(update={"enabled": False, "pending": intent})
+                )
                 _insert(db, row, intended)
             self._verify(intended)
             _publish(
@@ -374,7 +382,10 @@ class OfflineRegistry:
             )
 
     def stop(self) -> None:
-        """Disable an offline registry without depending on SQLite availability."""
+        """Disable offline without SQLite. Requires a valid control file and lock.
+
+        This is not the supervisor stop. A failed call cannot confirm a stop.
+        """
         with self._locked():
             state = self._load()
             _publish(self.control, state.model_copy(update={"enabled": False}))

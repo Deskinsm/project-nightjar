@@ -395,3 +395,29 @@ requires investigation. Never use reconciliation to accept a restored backup.
 Incomplete initial provisioning or suspected rollback requires quarantine and
 fresh provisioning with new paths, installation and key. Do not delete the
 control file to bypass a mismatch.
+
+### Interruption and restore boundaries
+
+Keep the launcher disabled and workers drained before any change. Registry
+preflight runs under the administrator lock and SQLite write transaction.
+If it fails before publication, the old control state can still be enabled.
+Treat an error as an unconfirmed change. Check the administrator record and
+keep the launcher disabled until reconciled.
+
+The first durable control replacement publishes stopped state and the intent
+together. Until SQLite commits, `control.json` is the **only durable record**
+of a pending revocation. Restoring an earlier enabled control file in that
+window can silently undo it while the old database still matches. Never
+restore administrator-directory backups to live use. Treat suspected control
+rollback as state loss and provision a fresh installation and key.
+
+A pending rotation can only roll forward. If the intended replacement is
+wrong, finish the pinned transition while stopped, then replace that key
+before enabling. The offline `stop()` call needs a readable control file and
+the administrator lock. A failed call cannot confirm closure. Phase 4 must
+treat unreadable control state as stopped and provide independent supervision.
+
+Registry enrollment, rotation and history reads use PyNaCl's libsodium
+[Ed25519 point validation](https://doc.libsodium.org/advanced/point-arithmetic)
+before accepting a fingerprint. Use the bundled, full libsodium build from
+PyNaCl 1.6.2 or later. Do not substitute a minimal or outdated system build.
