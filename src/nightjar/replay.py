@@ -37,7 +37,7 @@ def default_replay_db_path() -> Path:
 
 
 class NonceStore(Protocol):
-    """Storage interface for one-time approval nonces."""
+    """Legacy v1 test interface. No authority for supervised execution."""
 
     def consume(
         self,
@@ -54,7 +54,7 @@ class NonceStore(Protocol):
 
 
 class SQLiteNonceStore:
-    """Atomically records approval nonces so each approval can be used once."""
+    """Legacy v1 compatibility tests only. Never use as a dispatch store."""
 
     def __init__(self, path: Path | None = None) -> None:
         self.path = path.expanduser().resolve() if path is not None else default_replay_db_path()

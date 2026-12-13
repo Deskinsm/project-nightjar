@@ -1,9 +1,8 @@
 # Proposal 001 · Approval key custody and rotation
 
-**Status — Phase 4B supervised dry runs.** Single-host software simulation only.
+**Status — Phase 4C in-process model.** Single-host software simulation only.
 [Supervised dry runs](#supervised-dry-runs) use the offline administrator's
-registry and v2 reservations. Simulator dispatch remains disabled in normal
-runs. See T5, T6 and T17 in the [threat model](threat-model.md).
+registry and v2 reservations. The [in-process model](#supervised-in-process-simulation) uses the same checks. External dispatch remains disabled. See T5, T6 and T17 in the [threat model](threat-model.md).
 
 ## Decision for the first version
 
@@ -192,7 +191,7 @@ requires at least 120 seconds for MAVSDK. With the 120-second default the
 reviewer has less than 20 seconds after signing to
 reach reservation. Show this constraint before confirmation.
 
-The 100 seconds are a proposed enforced cap, not a measured worst case.
+The model enforces a 100-second limit. External transport timing remains unmeasured.
 The current waits for connection state, two home reads and armed telemetry
 can total 90 seconds. Other calls have no demonstrated aggregate bound.
 Start one monotonic deadline at the final reservation check, including commit,
@@ -502,19 +501,19 @@ must fail without reducing the work factor.
 ## Offline human approval
 
 Use the same POSIX environment and `keygen` extra as [offline key generation](#offline-key-generation).
-Only v2 dry-run envelopes can be submitted to the supervised host. Do not convert envelopes or remove fields.
+Each host accepts v2 approvals for its own executor only. Do not convert envelopes or remove fields.
 The command has no access requirement for the administrator account or
 registry. Signing does not reserve a nonce or contact a simulator.
 
 Obtain the installation UUID and full expected key fingerprint independently
 from the administrator. Set `INSTALLATION_ID` and `KEY_ID` to those public values.
-Use a trusted snapshot from the simulation environment. The example assumes
+For the in-process model use the synthetic snapshot below. The example assumes
 the snapshot is at `$HOME/home.json` and the key is from the example above.
 
 ```sh
 mkdir -m 700 "$HOME/nightjar-approvals"
 nightjar approve missions/mavsdk_simulation_mission.json \
-  --home "$HOME/home.json" --executor mavsdk \
+  --home "$HOME/home.json" --executor mavsdk-sim \
   --installation-id "$INSTALLATION_ID" --key-id "$KEY_ID" \
   --private-key "$HOME/nightjar-keys/reviewer-01/private.pem" \
   --output "$HOME/nightjar-approvals/review-01.json"
@@ -545,7 +544,7 @@ nightjar approve missions/mavsdk_simulation_mission.json \
    uncertain output and account for its lifetime before issuing another.
 
 The default is 120 seconds. Use `--ttl-seconds` for 1–300 seconds with
-`dry-run`, or 120–300 with `mavsdk`. The latter only supports takeoff,
+`dry-run`, or 120–300 with `mavsdk-sim`. The latter only supports takeoff,
 hold and land. At the default, **less than 20 seconds** are available to
 reserve a MAVSDK simulation approval. The command reports both UTC deadlines.
 Phase 4 must enforce dispatch timing and replace the old authorization path.
@@ -701,9 +700,87 @@ alone never reopens admission. Check for a spent nonce before resubmitting.
 
 Registry lock contention of about one second can invalidate the session.
 Drain requests before maintenance and repeat stop, publication and explicit
-enable after a session closes. The legacy `scripts/acceptance_v1.py` launcher
-is confined to repository test fixtures. Its results are historical protocol
-checks only. Phase 4C must retire caller-selected v1 authorization inside `MavsdkExecutor`
-itself and provide bounded adapter handoff, fresh command
-checks, independent recovery and stop ordering. Phase 4D needs new acceptance
-evidence. No simulator commands are issued by this host.
+enable after a session closes.
+
+## Supervised in-process simulation
+
+Use a **dedicated disposable installation** with its own registry and key.
+The signed v2 executor is `mavsdk-sim`. The CLI also requires `--in-process`.
+Neither changing the flag nor editing the envelope can transfer authority.
+Earlier v2 `mavsdk` signatures remain inspectable offline. Obtain a fresh
+approval for the model. Keep that old name archive-only in v2, including
+when adding a future external adapter. Use a distinct signed identity and
+separate installation for any future transport. The model has a synthetic
+home and issues no external commands.
+
+**One active host session per installation.** The startup stop and enable
+cycle replaces the registry session. Starting a simulation host this way
+invalidates an existing dry-run session on that installation and vice versa.
+Use separate registries and control directories to run the two concurrently.
+To switch on one installation, drain the old host, close its listener and
+complete a fresh stop, publish and explicit enable cycle.
+
+The v1 `verify_and_consume_approval` and `SQLiteNonceStore` helpers remain
+for compatibility tests only. They do not authorize dispatch.
+
+1. Follow the administrator setup above. Generate the model snapshot in a
+   fresh file before [human review](#offline-human-approval).
+
+   ```python
+   from pathlib import Path
+   from nightjar.simulation import simulation_home
+
+   with (Path.home() / "home.json").open("x", encoding="utf-8") as output:
+       output.write(simulation_home().model_dump_json())
+   ```
+
+2. Follow the [dry-run host procedure](#supervised-dry-runs) with this
+   host constructor. Keep the same stop, publish, independent pin check,
+   explicit enable and listener lifecycle. Use one host per installation.
+   The socket is `.nightjar/simulation.sock` under the account home.
+
+   ```python
+   from nightjar.mavsdk_executor import SimulationHost
+   from nightjar.supervised_run import listener
+
+   host = SimulationHost(registry)
+   ```
+
+3. Sign the example using the human review procedure. While the host
+   listens, submit from a second terminal.
+
+   ```sh
+   nightjar run missions/mavsdk_simulation_mission.json --executor mavsdk-sim --in-process \
+     --approval-file "$HOME/nightjar-approvals/review-01.json"
+   ```
+
+4. Inspect the host lifecycle file for `simulation_only: true` and
+   `memory://nightjar` on `mission_started`. Exit 4 can occur after nonce
+   consumption. Inspect `rejections.jsonl` and any `mission_failed` record.
+   Exit 5 includes lost responses, execution and audit errors. Home failures
+   use 6 or 7. A committed nonce remains spent in every case. Unexpected
+   host exceptions propagate after cleanup. Reconcile before restarting.
+
+### Ordering and limits
+
+One slot stays occupied through recovery, including when an administrator
+opens a new session. Stop takes no slot or registry lock. It prevents later
+admission and leaves previously committed transitions intact. Allow cleanup
+to finish. A separate durable stop and revocation remain necessary.
+
+The monotonic budget starts before reservation, so registry waits and commit
+count against the 100 seconds. Setup waits share the remaining budget. At
+each of the two model transitions, the host checks the exact pending request,
+committed row, active pin, enable UUID, UTC expiry and monotonic cutoff. A
+state assignment occurs inside the gate with no I/O or await. Acknowledgement
+and telemetry waits occur outside. Losing an acknowledgement leaves the
+existing recovery path responsible for cleanup. Landing and recovery do
+not consult the registry. A stop after the second transition allows the
+approved model sequence to complete. A blocked audit write can delay a
+worker but cannot extend admission or hold the stop gate.
+
+The old v1 executor API and dispatch scripts have been retired. This test
+model cannot establish ordering at an asynchronous SDK or PX4 boundary.
+Before enabling that transport, demonstrate bounded handoff, exclusion of
+queued stale work, independent recovery and stop latency at the actual
+boundary. Phase 4D still needs fresh acceptance evidence.

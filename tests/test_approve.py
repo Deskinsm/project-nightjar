@@ -62,7 +62,7 @@ def review(tmp_path, monkeypatch, material):
         "--installation-id",
         str(uuid4()),
         "--executor",
-        "mavsdk",
+        "mavsdk-sim",
         "--output",
         str(output),
     ]
@@ -75,6 +75,14 @@ def review(tmp_path, monkeypatch, material):
 
 def option(name, value):
     sys.argv[sys.argv.index(name) + 1] = str(value)
+
+
+def test_old_executor_cannot_be_signed(review, monkeypatch):
+    option("--executor", "mavsdk")
+    monkeypatch.setattr(approve, "_unlock", lambda *a: pytest.fail("unlocked"))
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2 and not review.exists()
 
 
 def test_review_to_one_reservation(review, monkeypatch, capsys):
@@ -113,7 +121,7 @@ def test_review_to_one_reservation(review, monkeypatch, capsys):
         "altitude_m=5.0",
         "10 / 120 s",
         "less than 20 s",
-        "mavsdk",
+        "mavsdk-sim",
         "-122.5000000",
     ]:
         assert value in screen
@@ -129,7 +137,7 @@ def test_review_to_one_reservation(review, monkeypatch, capsys):
             data=data,
             mission=mission,
             limits=PolicyLimits(),
-            expected_executor="mavsdk",
+            expected_executor="mavsdk-sim",
         )
 
     payload = reserve()

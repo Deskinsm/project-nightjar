@@ -227,7 +227,7 @@ def test_binding_refusals(ctx, field):
     elif field == "duplicate":
         data = data.replace(b'"executor":', b'"executor":"dry-run","executor":')
     elif field == "executor":
-        data = signed(ctx, executor="mavsdk")
+        data = signed(ctx, executor="mavsdk-sim")
     elif field == "expired":
         data = signed(
             ctx, issued_at_unix=int(time.time()) - 120, expires_at_unix=int(time.time()) - 1

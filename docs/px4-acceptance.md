@@ -1,6 +1,9 @@
 # PX4 acceptance procedure
 
-**Legacy v1 only.** Phase 4B uses `scripts/acceptance_v1.py` for the success and replay fixtures. These results cannot establish supervised v2 dispatch.
+**Historical v1 procedure only.** The current harness, failure adapter and
+v1 fixture launcher exit 4. The smoke check is read-only. See the
+[Phase 4C model](key-custody.md#supervised-in-process-simulation) for
+current tests. No new PX4 results are claimed.
 
 The Phase 1 acceptance evidence was produced on commit `52d6a14` by `scripts/px4_acceptance_harness.py` against PX4 SIH (`sihsim_quadx`).
 

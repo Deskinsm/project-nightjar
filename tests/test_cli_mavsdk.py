@@ -1,238 +1,240 @@
-"""Legacy v1 fixture launcher regression tests, isolated from normal run."""
+"""Phase 4C integration on real disposable registries and the in-memory model."""
 
-from __future__ import annotations
-
+import asyncio
 import json
+import os
 import runpy
+import sqlite3
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-import nightjar.mavsdk_executor as mav
+from nightjar import cli, supervised_run
+from nightjar import mavsdk_executor as mav
 from nightjar.approval import ApprovalError, build_approval_payload, sign_approval
-from nightjar.cli import load_mission
-from nightjar.executor import ExecutionResult
-from nightjar.home import snapshot_from_telemetry
+from nightjar.audit_chain import verify_audit
+from nightjar.key_registry import OfflineRegistry, fingerprint
 from nightjar.policy import PolicyLimits
-
-DEFAULT_HOME = snapshot_from_telemetry(
-    latitude_deg=47.3977419,
-    longitude_deg=8.5455938,
-    absolute_altitude_m=488.0,
-    captured_at="2026-01-01T00:00:00+00:00",
-)
+from nightjar.registry_approval import EnvelopeV2, PayloadV2
+from nightjar.simulation import Simulation, simulation_home
 
 
-def write_public_key(
-    path: Path,
-    private_key: Ed25519PrivateKey,
-) -> None:
-    pem = private_key.public_key().public_bytes(
-        encoding=Encoding.PEM,
-        format=PublicFormat.SubjectPublicKeyInfo,
+def reopen(c):
+    c.session = c.host.publish_stop(c.host.stop())
+    c.registry.enable(c.pin)
+    assert c.host.enable(c.session, c.pin)
+
+
+@pytest.fixture
+def c(tmp_path, ledger, monkeypatch):
+    if os.name != "posix":
+        pytest.skip("POSIX registry")
+    admin = tmp_path / "admin"
+    state = tmp_path / "state"
+    for directory in (admin, state):
+        directory.mkdir(mode=0o700)
+    registry = OfflineRegistry(admin, state / "registry.db")
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key()
+    pin = registry.provision(pub, confirmed=fingerprint(pub), operator="test")
+    path = tmp_path / "mission.json"
+    proposal = json.loads(Path("missions/mavsdk_simulation_mission.json").read_bytes())
+    del proposal["actions"][1]
+    path.write_text(json.dumps(proposal))
+    mission = cli.load_mission(path)
+    ctx = SimpleNamespace(
+        registry=registry,
+        pin=pin,
+        host=mav.SimulationHost(registry),
+        mission=mission,
+        proposal=path.read_bytes(),
+        ledger=ledger,
+        key=key,
+        log=ledger.parent / f"{mission.mission_id}.jsonl",
+        model=Simulation(),
     )
-    path.write_bytes(pem)
-
-
-def create_mavsdk_authorization(
-    tmp_path: Path,
-    mission_path: Path,
-    executor: str = "mavsdk",
-    nonce: str | None = None,
-) -> tuple[Path, Path, Ed25519PrivateKey]:
-    mission = load_mission(mission_path)
-    private_key = Ed25519PrivateKey.generate()
-
-    payload = build_approval_payload(
+    reopen(ctx)
+    body = build_approval_payload(
         mission=mission,
         limits=PolicyLimits(),
-        executor=executor,
-        home=DEFAULT_HOME,
+        executor="mavsdk-sim",
+        home=simulation_home(),
         ttl_seconds=300,
-        now_unix=int(time.time()),
-        nonce=nonce or ("m" * 32),
     )
-
-    approval_path = tmp_path / "approval.json"
-    approval_path.write_text(
-        sign_approval(private_key, payload).model_dump_json(indent=2),
-        encoding="utf-8",
+    ctx.legacy = sign_approval(key, body).model_dump_json().encode()
+    payload = PayloadV2(
+        **body.model_dump(),
+        approval_version="nightjar-approval-v2",
+        installation_id=str(pin.installation_id),
+        key_id=pin.key_id,
     )
-
-    public_key_path = tmp_path / "approver-public.pem"
-    write_public_key(public_key_path, private_key)
-
-    return approval_path, public_key_path, private_key
-
-
-def run_mavsdk_cli(
-    monkeypatch,
-    *,
-    mission_path: Path,
-    approval_path: Path,
-    public_key_path: Path,
-    nonce_db: Path,
-) -> int:
+    ctx.data = (
+        EnvelopeV2(payload=payload, signature_b64=sign_approval(key, payload).signature_b64)
+        .model_dump_json()
+        .encode()
+    )
+    approval = tmp_path / "approval.json"
+    approval.write_bytes(ctx.data)
     monkeypatch.setattr(
         sys,
         "argv",
         [
             "nightjar",
             "run",
-            str(mission_path),
+            str(path),
             "--executor",
-            "mavsdk",
+            "mavsdk-sim",
             "--approval-file",
-            str(approval_path),
-            "--public-key-file",
-            str(public_key_path),
-            "--nonce-db",
-            str(nonce_db),
+            str(approval),
+            "--in-process",
         ],
     )
-    return runpy.run_path(
-        str(Path(__file__).resolve().parents[1] / "scripts" / "acceptance_v1.py")
-    )["main"]()
+    monkeypatch.setattr(supervised_run, "_endpoint", lambda: tmp_path / "dry-run.sock")
+    monkeypatch.setattr(mav, "Simulation", lambda: ctx.model)
+    return ctx
 
 
-def test_mavsdk_successful_dispatch_and_replay_rejection(
-    monkeypatch,
-    tmp_path: Path,
-    capsys,
-    ledger,
-) -> None:
-    mission_path = Path("missions/mavsdk_simulation_mission.json").resolve()
-    approval, public_key, _ = create_mavsdk_authorization(tmp_path, mission_path)
-    nonce_db = tmp_path / "approvals.sqlite3"
-
-    # Skip the real MAVSDK connection; only exercise authorization + dispatch.
-    async def fake_execute(self, mission, approval, drone_holder=None):
-        return ExecutionResult(completed=True, log_path=tmp_path / "audit.jsonl")
-
-    import nightjar.mavsdk_executor as mev
-
-    monkeypatch.setattr(mev.MavsdkExecutor, "_execute", fake_execute)
-    monkeypatch.chdir(tmp_path)
-
-    first = run_mavsdk_cli(
-        monkeypatch,
-        mission_path=mission_path,
-        approval_path=approval,
-        public_key_path=public_key,
-        nonce_db=nonce_db,
-    )
-    assert first == 0
-    out = capsys.readouterr().out
-    assert "Signed approval verified and consumed." in out
-    assert "MAVSDK simulation complete." in out
-
-    # Replay must be rejected and the nonce remains consumed.
-    second = run_mavsdk_cli(
-        monkeypatch,
-        mission_path=mission_path,
-        approval_path=approval,
-        public_key_path=public_key,
-        nonce_db=nonce_db,
-    )
-    out = capsys.readouterr().out
-    assert second == 4
-    assert json.loads(ledger.read_text())["details"]["reason_code"] == "approval_replay"
-    assert "already been used" in out
+def run(c):
+    return c.host.run(c.session, c.proposal, c.data)
 
 
-def test_mavsdk_invalid_approval_does_not_consume(
-    monkeypatch,
-    tmp_path: Path,
-    capsys,
-    ledger,
-) -> None:
-    mission_path = Path("missions/mavsdk_simulation_mission.json").resolve()
-    approval, public_key, trusted = create_mavsdk_authorization(tmp_path, mission_path)
-    nonce_db = tmp_path / "approvals.sqlite3"
-
-    # Swap in an untrusted key so the signature fails.
-    untrusted = Ed25519PrivateKey.generate()
-    write_public_key(public_key, untrusted)
-
-    first = run_mavsdk_cli(
-        monkeypatch,
-        mission_path=mission_path,
-        approval_path=approval,
-        public_key_path=public_key,
-        nonce_db=nonce_db,
-    )
-    assert first == 4
-    assert json.loads(ledger.read_text())["details"]["reason_code"] == "approval_invalid"
-    assert "signature is invalid" in capsys.readouterr().out
-
-    # Nonce must still be available for the legitimate key.
-    # A subsequent attempt with the correct key should succeed (nonce not spent).
-    write_public_key(public_key, trusted)
-
-    async def fake_execute(self, mission, approval, drone_holder=None):
-        return ExecutionResult(completed=True, log_path=tmp_path / "audit.jsonl")
-
-    import nightjar.mavsdk_executor as mev
-
-    monkeypatch.setattr(mev.MavsdkExecutor, "_execute", fake_execute)
-
-    second = run_mavsdk_cli(
-        monkeypatch,
-        mission_path=mission_path,
-        approval_path=approval,
-        public_key_path=public_key,
-        nonce_db=nonce_db,
-    )
-    assert second == 0
-    assert "Signed approval verified and consumed." in capsys.readouterr().out
+def count(c):
+    with closing(sqlite3.connect(c.registry.database)) as db:
+        return db.execute("SELECT count(*) FROM consumed_approvals").fetchone()[0]
 
 
-def test_mavsdk_unsupported_action_does_not_consume_nonce(
-    monkeypatch,
-    tmp_path: Path,
-    capsys,
-    ledger,
-) -> None:
-    # example_mission.json contains return_home, which MAVSDK rejects.
-    mission_path = Path("missions/example_mission.json").resolve()
-    approval, public_key, _ = create_mavsdk_authorization(
-        tmp_path,
-        mission_path,
-        nonce="u" * 32,
-    )
-    nonce_db = tmp_path / "approvals.sqlite3"
+def reason(c):
+    return json.loads(c.ledger.read_text().splitlines()[-1])["details"]["reason_code"]
 
-    result = run_mavsdk_cli(
-        monkeypatch,
-        mission_path=mission_path,
-        approval_path=approval,
-        public_key_path=public_key,
-        nonce_db=nonce_db,
-    )
-    out = capsys.readouterr().out
-    assert result == 4
-    assert json.loads(ledger.read_text())["details"]["reason_code"] == "unsupported_action"
-    assert "does not support" in out.lower() or "return_home" in out
 
-    # Nonce must remain unconsumed so a corrected mission can still use it
-    # (or a different approval). Here we just confirm the store does not
-    # contain the nonce.
-    import sqlite3
+def test_simulation_socket(c, capsys):
+    with supervised_run.listener(c.host, c.session) as serve, ThreadPoolExecutor(1) as pool:
+        job = pool.submit(serve)
+        assert cli.main() == 0
+        job.result(timeout=5)
+    assert "No PX4 connection" in capsys.readouterr().out
+    assert c.host.handoffs == 2 and c.model.phase == "ground"
 
-    with sqlite3.connect(nonce_db) as conn:
-        count = conn.execute(
-            "SELECT COUNT(*) FROM consumed_approvals WHERE nonce = ?",
-            ("u" * 32,),
-        ).fetchone()[0]
-    assert count == 0
+
+def test_completed_and_replay(c):
+    assert run(c) == 0 and count(c) == 1
+    assert c.host.handoffs == 2 and c.model.phase == "ground"
+    assert run(c) == 4 and reason(c) == "approval_replay"
+    assert c.host.handoffs == 2
+    with c.log.open("rb") as stream:
+        verify_audit(stream)
+    records = list(map(json.loads, c.log.read_text().splitlines()))
+    assert records[0]["details"]["simulation_only"]
+    assert records[0]["details"]["key_id"] == c.pin.key_id
+    assert records[-1]["event"] == "mission_completed"
+
+
+def test_no_legacy_or_unsigned_dispatch(c):
+    with pytest.raises(TypeError):
+        mav.MavsdkExecutor(public_key=c.key.public_key(), nonce_store=None)
+    assert c.host.run(c.session, c.proposal, c.legacy) == 4
+    assert reason(c) == "approval_invalid"
+    assert not c.log.exists() and not count(c)
 
 
 @pytest.mark.parametrize(
-    "error,code,reason",
+    "script", ["acceptance_v1", "acceptance_failure_adapter", "px4_acceptance_harness"]
+)
+def test_legacy_launchers_retired(script):
+    assert runpy.run_path(f"scripts/{script}.py")["main"]() == 4
+
+
+def test_unsupported_before_reservation(c):
+    assert c.host.run(c.session, Path("missions/example_mission.json").read_bytes(), c.data) == 4
+    assert reason(c) == "unsupported_action" and count(c) == 0
+
+
+@pytest.mark.parametrize("stage", ["before_arm", "before_takeoff"])
+@pytest.mark.parametrize("change", ["stop", "revoke", "reenable", "row", "deadline", "expiry"])
+def test_timing_and_authority_at_both_transitions(c, monkeypatch, stage, change):
+    original = mav.MavsdkExecutor._verify_home
+
+    def intercept(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        if (kwargs["phase"] == "pre_arm") != (stage == "before_arm"):
+            return
+        if change == "stop":
+            assert c.host.stop().closed
+        elif change == "revoke":
+            c.registry.revoke(c.pin, operator="test")
+        elif change == "reenable":
+            c.registry.stop()
+            c.registry.enable(c.pin)
+        elif change == "row":
+            with closing(sqlite3.connect(c.registry.database, isolation_level=None)) as db:
+                db.execute("UPDATE consumed_approvals SET executor='dry-run'")
+        else:
+            pending = c.host._pending
+            clock = SimpleNamespace(monotonic=time.monotonic, time=time.time)
+            if change == "deadline":
+                clock.monotonic = lambda: pending.deadline
+            else:
+                clock.time = lambda: pending.expires_at
+            monkeypatch.setattr(supervised_run, "time", clock)
+
+    monkeypatch.setattr(mav.MavsdkExecutor, "_verify_home", intercept)
+    assert run(c) == 4 and reason(c) == "admission_closed"
+    assert count(c) == 1 and c.model.phase == "ground"
+    assert c.host.handoffs == (0 if stage == "before_arm" else 1)
+    last = json.loads(c.log.read_text().splitlines()[-1])
+    assert last["event"] == "mission_failed"
+    assert last["details"]["recovery_status"] == (
+        "not_required" if stage == "before_arm" else "disarm_accepted"
+    )
+
+
+def test_recovery_independent_of_registry_and_new_session(c, monkeypatch):
+    async def lost_ack():
+        assert c.model.phase == "air"
+        reopen(c)
+        assert await asyncio.to_thread(run, c) == 4
+        c.registry.database.rename(c.registry.database.with_suffix(".offline"))
+        raise mav.MavsdkExecutorError("Lost acknowledgement")
+
+    monkeypatch.setattr(c.model, "acknowledge_takeoff", lost_ack)
+    assert run(c) == 5
+    assert c.model.phase == "ground"
+    assert (
+        json.loads(c.log.read_text().splitlines()[-1])["details"]["recovery_status"]
+        == "landing_confirmed"
+    )
+
+
+def test_stop_does_not_wait_for_stalled_acknowledgement(c, monkeypatch):
+    entered, release = Event(), Event()
+
+    async def delayed():
+        entered.set()
+        assert await asyncio.to_thread(release.wait, 5)
+
+    monkeypatch.setattr(c.model, "acknowledge_arm", delayed)
+    with ThreadPoolExecutor(1) as pool:
+        job = pool.submit(run, c)
+        try:
+            assert entered.wait(3)
+            start = time.monotonic()
+            assert c.host.stop().closed and time.monotonic() - start < 2
+            reopen(c)
+        finally:
+            release.set()
+        assert job.result(timeout=4) == 4
+    assert c.host.handoffs == 1 and count(c) == 1 and c.model.phase == "ground"
+
+
+@pytest.mark.parametrize(
+    "error,code,why",
     [
         (ApprovalError, 4, "approval_invalid"),
         (mav.UnsupportedMavsdkActionError, 4, "unsupported_action"),
@@ -242,31 +244,100 @@ def test_mavsdk_unsupported_action_does_not_consume_nonce(
         (mav.MavsdkExecutorError, 5, None),
     ],
 )
-def test_mavsdk_refusals_distinct_from_execution_failure(
-    monkeypatch, tmp_path, ledger, error, code, reason
-):
-    mission = Path("missions/mavsdk_simulation_mission.json")
-    approval, key, _ = create_mavsdk_authorization(tmp_path, mission)
-
+def test_refusal_codes(c, monkeypatch, error, code, why):
     def fail(*args, **kwargs):
-        raise error("simulation test")
+        raise error("private-value")
 
     monkeypatch.setattr(mav.MavsdkExecutor, "execute", fail)
-    assert (
-        run_mavsdk_cli(
-            monkeypatch,
-            mission_path=mission,
-            approval_path=approval,
-            public_key_path=key,
-            nonce_db=tmp_path / "nonce.db",
-        )
-        == code
-    )
-    if reason is None:
-        assert not ledger.exists()
+    assert run(c) == code
+    if why is None:
+        assert not c.ledger.exists()
     else:
-        details = json.loads(ledger.read_text())["details"]
-        assert "simulation test" not in ledger.read_text()
-        assert details["reason_code"] == reason
-        assert details["exit_code"] == code
-        assert details["executor"] == "mavsdk"
+        assert reason(c) == why and "private-value" not in c.ledger.read_text()
+
+
+def test_stalled_setup_deadline_is_not_reset(c, monkeypatch):
+    async def stall(**kwargs):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(c.model, "connect", stall)
+    monkeypatch.setattr(supervised_run, "MAVSDK_RESERVE_SECONDS", 0.1)
+    assert run(c) == 5
+    assert count(c) == 1 and c.host.handoffs == 0 and c.model.phase == "ground"
+    assert json.loads(c.log.read_text().splitlines()[-1])["event"] == "mission_failed"
+
+
+def test_stop_with_registry_check_blocked(c, monkeypatch):
+    from contextlib import contextmanager
+
+    entered, release = Event(), Event()
+    original = supervised_run.confirmed_reservation
+
+    @contextmanager
+    def stalled(*args):
+        with original(*args) as binding:
+            if c.host.handoffs == 1:
+                entered.set()
+                assert release.wait(5)
+            yield binding
+
+    monkeypatch.setattr(supervised_run, "confirmed_reservation", stalled)
+    with ThreadPoolExecutor(1) as pool:
+        future = pool.submit(run, c)
+        try:
+            assert entered.wait(3)
+            start = time.monotonic()
+            assert c.host.stop().closed and time.monotonic() - start < 2
+        finally:
+            release.set()
+        assert future.result(timeout=4) == 4
+    assert c.host.handoffs == 1 and c.model.phase == "ground"
+
+
+def test_home_changed_after_first_transition(c, monkeypatch):
+    async def changed():
+        home = simulation_home()
+        if c.model.phase == "armed":
+            home = home.model_copy(update={"absolute_altitude_m": 1000.0})
+        yield home
+
+    monkeypatch.setattr(c.model, "home", changed)
+    assert run(c) == 7 and reason(c) == "home_mismatch"
+    assert count(c) == 1 and c.host.handoffs == 1 and c.model.phase == "ground"
+
+
+def test_stop_after_takeoff_does_not_cancel_landing(c, monkeypatch):
+    async def stopped():
+        assert c.model.phase == "air"
+        assert c.host.stop().closed
+        c.registry.database.rename(c.registry.database.with_suffix(".offline"))
+
+    monkeypatch.setattr(c.model, "acknowledge_takeoff", stopped)
+    assert run(c) == 0 and c.model.phase == "ground"
+    assert c.host.handoffs == 2
+
+
+@pytest.mark.parametrize(
+    "executor,flag", [("mavsdk", True), ("mavsdk", False), ("mavsdk-sim", False), ("dry-run", True)]
+)
+def test_flag_cannot_select_a_different_executor(c, executor, flag, monkeypatch):
+    sys.argv[4] = executor
+    if not flag:
+        sys.argv.pop()
+    monkeypatch.setattr(
+        supervised_run, "submit", lambda *a, **kw: pytest.fail("unexpected submission")
+    )
+    assert cli.main() == 4 and reason(c) == "executor_disabled"
+    assert count(c) == 0 and not c.log.exists()
+
+
+def test_host_change_requires_new_session(c):
+    other = supervised_run.DryRunHost(c.registry)
+    saved = other.publish_stop(other.stop())
+    c.registry.enable(c.pin)
+    assert other.enable(saved, c.pin)
+    assert run(c) == 4 and reason(c) == "admission_closed"
+    assert not count(c)
+    reopen(c)
+    assert run(c) == 0
+    assert json.loads(c.log.read_text().splitlines()[0])["details"]["executor"] == "mavsdk-sim"

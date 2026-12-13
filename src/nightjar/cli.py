@@ -56,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     approve.add_argument("mission", type=Path)
     approve.add_argument("--home", type=Path, required=True, help="Trusted telemetry snapshot.")
-    approve.add_argument("--executor", choices=("dry-run", "mavsdk"), required=True)
+    approve.add_argument("--executor", choices=("dry-run", "mavsdk-sim"), required=True)
     approve.add_argument("--installation-id", required=True, help="Administrator-confirmed UUID.")
     approve.add_argument(
         "--key-id", required=True, help="Independently confirmed full fingerprint."
@@ -100,13 +100,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = subparsers.add_parser(
         "run",
-        help="Request a supervised v2 dry run. MAVSDK is unavailable until Phase 4C.",
+        help="Request a supervised dry run or explicit in-process simulation.",
         allow_abbrev=False,
     )
     run.add_argument("mission", type=Path)
     run.add_argument(
         "--executor",
-        choices=("dry-run", "mavsdk"),
+        choices=("dry-run", "mavsdk-sim", "mavsdk"),
         required=True,
         help="Executor authorized by the signed approval.",
     )
@@ -115,6 +115,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         required=True,
         help="Signed approval envelope in JSON format.",
+    )
+    run.add_argument(
+        "--in-process",
+        action="store_true",
+        help="Use the local MAVSDK model only. No PX4 connection.",
     )
     home = subparsers.add_parser(
         "home",
@@ -206,8 +211,10 @@ def main() -> int:
     if not PolicyEngine(PolicyLimits()).evaluate(mission).approved:
         print("Mission violates policy.")
         return reject(Rejection.POLICY_VIOLATION)
-    if args.executor != "dry-run":
-        print("MAVSDK run disabled pending supervised integration.")
+    if args.executor == "mavsdk" or (args.executor == "mavsdk-sim") != args.in_process:
+        print(
+            "Only --executor mavsdk-sim with --in-process can use the simulation model. PX4 disabled."
+        )
         return reject(Rejection.EXECUTOR_DISABLED)
     try:
         with args.approval_file.open("rb") as source:
@@ -218,7 +225,10 @@ def main() -> int:
         print("Authorization material could not be loaded.")
         return reject(Rejection.AUTHORIZATION_LOAD_ERROR)
     try:
-        code = submit(proposal, data)
+        if args.in_process:
+            code = submit(proposal, data, simulation=True)
+        else:
+            code = submit(proposal, data)
     except UncertainResult:
         print("Supervisor response lost. Check host evidence. The approval may be spent.")
         return 5
@@ -227,12 +237,16 @@ def main() -> int:
         return reject(Rejection.ADMISSION_CLOSED)
     print(
         {
-            0: "Signed approval verified and consumed. Dry run complete.",
+            0: "In-process simulation complete. No PX4 connection."
+            if args.in_process
+            else "Signed approval verified and consumed. Dry run complete.",
             1: "Mission violates policy.",
             2: "Mission could not be loaded.",
             3: "Authorization material could not be loaded.",
             4: "Authorization refused. Check the supervisor rejection ledger.",
-            5: "Dry-run evidence failed. The approval may be spent.",
+            5: "Execution or evidence failed. The approval may be spent.",
+            6: "Simulation home unavailable. The approval is spent.",
+            7: "Simulation home mismatch. The approval is spent.",
         }[code]
     )
     return code

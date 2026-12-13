@@ -37,7 +37,12 @@ def mission(altitude=5):
 
 def signed(key, installation, proposal, **fields):
     payload = build_approval_payload(
-        mission=proposal, limits=LIMITS, executor="mavsdk", home=HOME, now_unix=NOW, ttl_seconds=120
+        mission=proposal,
+        limits=LIMITS,
+        executor="mavsdk-sim",
+        home=HOME,
+        now_unix=NOW,
+        ttl_seconds=120,
     ).model_dump()
     payload.update(
         approval_version="nightjar-approval-v2",
@@ -58,7 +63,7 @@ def test_archive_checks_signature_and_id():
     with pytest.raises(ApprovalError):
         v2.inspect_signature(data, Ed25519PrivateKey.generate().public_key())
     with pytest.raises(ApprovalError):
-        v2.inspect_signature(data.replace(b"mavsdk", b"dry-run"), key.public_key())
+        v2.inspect_signature(data.replace(b"mavsdk-sim", b"dry-run"), key.public_key())
 
 
 @pytest.fixture
@@ -76,7 +81,7 @@ def setup(tmp_path, monkeypatch):
     return reg, key, pin, mission()
 
 
-def reserve(reg, data, m, executor="mavsdk"):
+def reserve(reg, data, m, executor="mavsdk-sim"):
     return v2.reserve_approval(
         registry=reg, data=data, mission=m, limits=LIMITS, expected_executor=executor
     )
@@ -122,7 +127,7 @@ def test_tampering_and_invalid_inputs(setup):
         b"[" * 2000,
         data.replace(b'{"payload"', b'{"url":"other","payload"'),
         data.replace(b'{"payload"', b'{"payload":{},"payload"'),
-        data.replace(b'"executor":', b'"executor":"mavsdk","executor":'),
+        data.replace(b'"executor":', b'"executor":"mavsdk-sim","executor":'),
         signed(other, pin.installation_id, m),
         signed(other, pin.installation_id, m, key_id=pin.key_id),
         signed(key, uuid4(), m),
@@ -322,3 +327,25 @@ def test_nonce_deleting_trigger_refused(setup):
                     BEGIN DELETE FROM consumed_approvals; END""")
     with pytest.raises(RegistryError, match="trigger"):
         reserve(reg, signed(key, pin.installation_id, m), m)
+
+
+def test_mavsdk_is_archive_only_even_with_the_same_key_and_installation(setup):
+    reg, key, pin, m = setup
+    sim = signed(key, pin.installation_id, m)
+    old = signed(
+        key, pin.installation_id, m, executor="mavsdk", nonce=json.loads(sim)["payload"]["nonce"]
+    )
+    for data in (sim, old):
+        v2.inspect_signature(data, key.public_key())
+    for data, target in ((sim, "mavsdk"), (old, "mavsdk-sim"), (old, "mavsdk"), (sim, "dry-run")):
+        with pytest.raises(ApprovalError):
+            reserve(reg, data, m, target)
+    for data, source, target in ((sim, b"mavsdk-sim", b"mavsdk"), (old, b"mavsdk", b"mavsdk-sim")):
+        changed = data.replace(source, target)
+        with pytest.raises(ApprovalError, match="signature"):
+            v2.inspect_signature(changed, key.public_key())
+        with pytest.raises(ApprovalError):
+            reserve(reg, changed, m, target.decode())
+    assert not rows(reg)
+    assert reserve(reg, sim, m).executor == "mavsdk-sim"
+    assert len(rows(reg)) == 1

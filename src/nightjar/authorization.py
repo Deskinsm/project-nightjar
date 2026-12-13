@@ -30,11 +30,11 @@ def verify_and_consume_approval(
     max_clock_skew_seconds: int = 30,
     max_lifetime_seconds: int = 300,
 ) -> ApprovalPayload:
-    """Verify an approval, re-check policy, and atomically consume its nonce.
+    """Legacy v1 compatibility tests only. Never use this for dispatch.
 
-    Signature verification and policy evaluation both occur before nonce
-    consumption, so a refused approval is never spent. Execution must occur
-    only after this function returns successfully.
+    This helper trusts a caller-provided key and nonce store. It cannot
+    establish enrollment, revocation or supervisor admission. Execution
+    paths must use the supervised v2 host.
     """
 
     current_time = int(time.time()) if now_unix is None else now_unix
