@@ -127,7 +127,7 @@ def analyze(path: Path) -> dict[str, Any]:
                 continue
             try:
                 record = _loads_strict(line)
-            except (json.JSONDecodeError, ValueError):
+            except (json.JSONDecodeError, ValueError, RecursionError):
                 malformed += 1
                 continue
             if not isinstance(record, dict):

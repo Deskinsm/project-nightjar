@@ -261,6 +261,28 @@ def test_oversized_line_is_malformed_and_bounded(tmp_path: Path) -> None:
     assert report["incomplete"] is True
 
 
+def test_deeply_nested_line_is_malformed(tmp_path: Path) -> None:
+    path = tmp_path / "deep.jsonl"
+    with path.open("w", encoding="utf-8") as handle:
+        handle.write("[" * 50_000 + "]" * 50_000 + "\n")
+        handle.write(
+            json.dumps(
+                {
+                    "timestamp_utc": "2026-12-03T00:00:00+00:00",
+                    "mission_id": None,
+                    "event": "mission_rejected",
+                    "details": {"reason_code": "policy_violation", "mission_sha256": None},
+                }
+            )
+            + "\n"
+        )
+    report = analyze(path)
+    assert report["total_lines"] == 2
+    assert report["malformed_records"] == 1
+    assert report["valid_rejections"] == 1
+    assert report["incomplete"] is True
+
+
 def test_missing_ledger(tmp_path: Path) -> None:
     code = main([str(tmp_path / "missing.jsonl")])
     assert code == 2
