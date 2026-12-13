@@ -1,0 +1,327 @@
+"""Nightjar Forensics — read-only analytics for rejections.jsonl.
+
+Phase 1: summarize an existing rejection ledger. Evidence is unverified.
+This tool never modifies the input and never infers intent from a refusal.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+# Stable codes from nightjar.audit.Rejection. Keep in sync with that enum.
+# Unknown codes are counted as unrecognized and never printed.
+KNOWN_REASON_CODES = frozenset(
+    {
+        "policy_violation",
+        "mission_load_error",
+        "authorization_load_error",
+        "approval_invalid",
+        "approval_replay",
+        "nonce_store_error",
+        "unsupported_action",
+        "mavsdk_policy_rejected",
+        "home_unavailable",
+        "home_mismatch",
+    }
+)
+
+_HEX64 = frozenset("0123456789abcdef")
+
+
+def _is_hex64(value: Any) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(c in _HEX64 for c in value)
+
+
+def _parse_timestamp(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        normalized = value.replace("Z", "+00:00")
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def analyze(path: Path) -> dict[str, Any]:
+    """Return an aggregate report. Does not include raw record payloads or paths."""
+    total_lines = 0
+    valid = 0
+    malformed = 0
+    non_rejection = 0
+    missing_timestamp = 0
+    unrecognized = 0
+    reasons: Counter[str] = Counter()
+    hashes: Counter[str] = Counter()
+    daily: Counter[str] = Counter()
+    timestamps: list[datetime] = []
+    replay = 0
+
+    # Strict UTF-8. Invalid bytes are malformed, not replaced.
+    raw_bytes = path.read_bytes()
+    try:
+        text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        # Count the file as one malformed unit so incomplete is set.
+        # We still attempt a line-oriented scan of the decodable prefix below
+        # only if the whole file is valid; otherwise stop.
+        return _incomplete_decode_report(path)
+
+    # Split only on LF so a U+2028 inside a record is not a new line.
+    # An empty file has no lines. A final newline does not create an extra line.
+    if not text:
+        lines: list[str] = []
+    else:
+        lines = text.split("\n")
+        if text.endswith("\n"):
+            lines = lines[:-1]
+
+    for raw in lines:
+        total_lines += 1
+        line = raw.strip()
+        if not line:
+            malformed += 1
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            malformed += 1
+            continue
+        if not isinstance(record, dict):
+            malformed += 1
+            continue
+        if record.get("event") != "mission_rejected":
+            non_rejection += 1
+            continue
+        details = record.get("details")
+        if not isinstance(details, dict):
+            malformed += 1
+            continue
+        reason = details.get("reason_code")
+        if not isinstance(reason, str) or not reason:
+            malformed += 1
+            continue
+
+        mission_hash = details.get("mission_sha256")
+        if mission_hash is not None and not _is_hex64(mission_hash):
+            malformed += 1
+            continue
+
+        ts = _parse_timestamp(record.get("timestamp_utc"))
+        if ts is None:
+            # Otherwise usable rejection, but missing a usable timestamp.
+            missing_timestamp += 1
+
+        valid += 1
+        if reason in KNOWN_REASON_CODES:
+            reasons[reason] += 1
+            if reason == "approval_replay":
+                replay += 1
+        else:
+            unrecognized += 1
+            reasons["unrecognized"] += 1
+
+        if _is_hex64(mission_hash):
+            hashes[mission_hash] += 1
+
+        if ts is not None:
+            timestamps.append(ts)
+            daily[ts.date().isoformat()] += 1
+
+    unique_hashes = len(hashes)
+    repeated_hashes = sum(1 for count in hashes.values() if count > 1)
+    repeated_occurrences = sum(count for count in hashes.values() if count > 1)
+
+    reason_breakdown = []
+    for code, count in reasons.most_common():
+        pct = (count / valid * 100.0) if valid else 0.0
+        reason_breakdown.append(
+            {
+                "reason_code": code,
+                "count": count,
+                "percentage_of_valid": round(pct, 2),
+            }
+        )
+
+    date_range = None
+    if timestamps:
+        start = min(timestamps)
+        end = max(timestamps)
+        date_range = {
+            "start_utc": start.isoformat(),
+            "end_utc": end.isoformat(),
+        }
+
+    incomplete = malformed > 0 or non_rejection > 0 or missing_timestamp > 0 or unrecognized > 0
+    return {
+        "unverified": True,
+        "incomplete": incomplete,
+        "total_lines": total_lines,
+        "valid_rejections": valid,
+        "malformed_records": malformed,
+        "non_rejection_records": non_rejection,
+        "missing_timestamp_records": missing_timestamp,
+        "unrecognized_reason_codes": unrecognized,
+        "reason_breakdown": reason_breakdown,
+        "unique_mission_hashes": unique_hashes,
+        "repeated_mission_hashes": repeated_hashes,
+        "repeated_hash_occurrences": repeated_occurrences,
+        "approval_replay_count": replay,
+        "date_range_utc": date_range,
+        "daily_counts_utc": [{"date": day, "count": daily[day]} for day in sorted(daily)],
+        "notes": [
+            "Evidence is unverified. This tool does not check chain integrity or signatures.",
+            "Percentages use valid rejections as the only denominator.",
+            "No rejection rate against missions is calculated.",
+            "Malformed and non-rejection lines are excluded from aggregates and reported separately.",
+            "Unknown reason codes are counted as unrecognized and their values are not printed.",
+            "Raw payloads, free-text messages, and source paths are not reproduced.",
+        ],
+    }
+
+
+def _incomplete_decode_report(path: Path) -> dict[str, Any]:
+    """Whole-file UTF-8 failure. Path is not included in the report."""
+    del path  # intentionally unused in the report
+    return {
+        "unverified": True,
+        "incomplete": True,
+        "total_lines": None,
+        "valid_rejections": 0,
+        "malformed_records": 1,
+        "non_rejection_records": 0,
+        "missing_timestamp_records": 0,
+        "unrecognized_reason_codes": 0,
+        "reason_breakdown": [],
+        "unique_mission_hashes": 0,
+        "repeated_mission_hashes": 0,
+        "repeated_hash_occurrences": 0,
+        "approval_replay_count": 0,
+        "date_range_utc": None,
+        "daily_counts_utc": [],
+        "notes": [
+            "Evidence is unverified.",
+            "The file is not valid UTF-8. No records were aggregated.",
+            "Raw payloads and source paths are not reproduced.",
+        ],
+    }
+
+
+def _print_human(report: dict[str, Any]) -> None:
+    print("Nightjar Forensics — rejection ledger summary")
+    print("Evidence status: UNVERIFIED")
+    if report["incomplete"]:
+        print(
+            "Analysis status: INCOMPLETE (malformed, unrecognized, or non-rejection lines present)"
+        )
+    else:
+        print("Analysis status: complete for well-formed rejection records")
+    print()
+    print(
+        f"Total lines: {report['total_lines'] if report['total_lines'] is not None else 'unavailable'}"
+    )
+    print(f"Valid rejections: {report['valid_rejections']}")
+    print(f"Malformed records: {report['malformed_records']}")
+    print(f"Non-rejection records: {report['non_rejection_records']}")
+    print(f"Valid records missing a usable timestamp: {report['missing_timestamp_records']}")
+    print(f"Unrecognized reason codes: {report['unrecognized_reason_codes']}")
+    print()
+    print("Reason breakdown (percentage of valid rejections):")
+    if not report["reason_breakdown"]:
+        print("  (none)")
+    else:
+        for item in report["reason_breakdown"]:
+            # Only known codes and the literal "unrecognized" are ever printed.
+            print(f"  {item['reason_code']}: {item['count']} ({item['percentage_of_valid']:.2f}%)")
+    print()
+    print(f"Unique mission hashes: {report['unique_mission_hashes']}")
+    print(f"Repeated mission hashes: {report['repeated_mission_hashes']}")
+    print(f"Occurrences of repeated hashes: {report['repeated_hash_occurrences']}")
+    print(f"Approval replay rejections: {report['approval_replay_count']}")
+    print()
+    if report["date_range_utc"]:
+        dr = report["date_range_utc"]
+        print(f"Date range (UTC): {dr['start_utc']} → {dr['end_utc']}")
+    else:
+        print("Date range (UTC): unavailable")
+    print("Daily rejection counts (UTC):")
+    if not report["daily_counts_utc"]:
+        print("  (none)")
+    else:
+        for day in report["daily_counts_utc"]:
+            print(f"  {day['date']}: {day['count']}")
+    print()
+    print("Limitations:")
+    for note in report["notes"]:
+        print(f"  - {note}")
+
+
+def _refuse_json_path(ledger: Path, output: Path) -> str | None:
+    """Return an error message if the JSON path is unsafe, else None."""
+    try:
+        ledger_resolved = ledger.resolve()
+        output_resolved = output.resolve()
+    except OSError as exc:
+        return f"Could not resolve output path: {type(exc).__name__}"
+    if ledger_resolved == output_resolved:
+        return "Refusing to write the report over the input ledger."
+    if output.exists():
+        return "Refusing to overwrite an existing file. Choose a new path."
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="nightjar-forensics",
+        description="Read-only summary of a Nightjar rejections.jsonl ledger. "
+        "Evidence is treated as unverified.",
+    )
+    parser.add_argument("ledger", type=Path, help="Path to rejections.jsonl")
+    parser.add_argument(
+        "--json",
+        type=Path,
+        metavar="PATH",
+        help="Write a JSON report to PATH. Refuses to overwrite the ledger or any existing file.",
+    )
+    args = parser.parse_args(argv)
+
+    if not args.ledger.is_file():
+        print(f"Ledger not found: {args.ledger}", file=sys.stderr)
+        return 2
+
+    if args.json is not None:
+        problem = _refuse_json_path(args.ledger, args.json)
+        if problem:
+            print(problem, file=sys.stderr)
+            return 2
+
+    report = analyze(args.ledger)
+    _print_human(report)
+
+    if args.json is not None:
+        problem = _refuse_json_path(args.ledger, args.json)
+        if problem:
+            print(problem, file=sys.stderr)
+            return 2
+        try:
+            # "x" makes the no-overwrite check atomic with the create.
+            with args.json.open("x", encoding="utf-8") as handle:
+                handle.write(json.dumps(report, indent=2) + "\n")
+        except FileExistsError:
+            print("Refusing to overwrite an existing file. Choose a new path.", file=sys.stderr)
+            return 2
+        print("\nJSON report written.")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
