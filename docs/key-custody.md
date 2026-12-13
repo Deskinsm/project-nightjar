@@ -141,20 +141,24 @@ old nonce rows without manufacturing signer attribution.
 
 ### Administrative update protocol
 
-1. Serialize administrators with an independent local lock. Publish **stopped**
-   in the protected launcher configuration under the admission lock before
-   changing the database. Release admission after publishing the stop.
-   Use durable atomic replacement, including flushing directory metadata where
-   supported. Confirm the stop independently of database health. If publishing
-   fails, block new and pending dispatch through the trusted supervisor and
-   report failure. Preserve recovery. Do not claim successful revocation.
+1. For offline maintenance, keep the launcher disabled and workers drained.
+   For online changes, first close admission through the Phase 4 supervisor
+   described below. Emergency stop must bypass the administrative writer
+   lock and SQLite. Serialize configuration writers with a bounded local
+   interprocess lock. Publish **stopped** in the protected launcher configuration
+   using durable atomic replacement, flushing directory metadata where supported.
+   Confirm the stop independently of database health. If locking or publication
+   fails, keep admission closed and report the incomplete update. Never report
+   successful revocation on a timeout. Restart always begins closed.
+
 2. Under `BEGIN IMMEDIATE`, require the expected prior installation, generation
    and active key (or explicit absence). Reject stale updates. Apply the change,
    increment the generation and record old and new IDs, action, UTC time and
    operator reference in the same transaction. Roll back failed writes.
 3. After confirmed commit, independently verify the result against the intended
    transition. Publish the new pin and generation while stopped. Enable only
-   under the admission lock after explicit reconciliation with an active key. Revocation alone leaves
+   after explicit reconciliation with an active key and a fresh administrator
+   enable request. Revocation alone leaves
    admission stopped. Never wait for a replacement key before disabling a
    suspect one.
 
@@ -171,11 +175,11 @@ For both dry-run and MAVSDK simulation, use one shared authorization operation:
    Resolve the claimed key ID only against enrolled public keys. Recompute its
    fingerprint and verify the signature and bindings. Re-evaluate policy as in
    PR #29. Treat the claimed ID as untrusted until signature verification.
-2. Hold the same admission lock used for stop publication. On the **same
-   SQLite connection**, acquire `BEGIN IMMEDIATE`. Re-read the
+2. On the **same SQLite connection**, acquire `BEGIN IMMEDIATE`. Re-read the
    installation, launcher controls and active key. Require the same ID and
    exact public bytes used above. Recheck the time window with a fresh clock reading after lock
-   acquisition. Insert the nonce and validated key ID, then commit. A separate
+   acquisition. Apply the remaining-lifetime rule below before inserting
+   the nonce and validated key ID, then commit. A separate
    status lookup followed by today's independently connected `consume()`
    would leave a race. Keep human prompts and simulator I/O outside the lock.
 3. Deny on any missing, ambiguous or invalid state, lock timeout, replay or
@@ -184,7 +188,27 @@ For both dry-run and MAVSDK simulation, use one shared authorization operation:
    the nonce may be spent. Preserve existing home checks and audit gates.
    Later failure never refunds an already committed nonce.
 
-### Pending work and recovery
+### Minimum remaining lifetime (Phase 2 rule, Phase 4 enforcement)
+
+Choose expiry through dispatch. For MAVSDK simulation, require **more than
+100 seconds** until signed expiry at the final check before insertion. Use
+unrounded UTC and reject equality without spending the nonce. Dry-run has no
+connection phase and requires only an unexpired approval. The signing tool
+must refuse MAVSDK lifetimes of 100 seconds or less. With the proposed
+120-second default the reviewer has less than 20 seconds after signing to
+reach reservation. Show this constraint before confirmation.
+
+The 100 seconds are a proposed enforced cap, not a measured worst case.
+The current waits for connection state, two home reads and armed telemetry
+can total 90 seconds. Other calls have no demonstrated aggregate bound.
+Start one monotonic deadline at the final reservation check, including commit,
+setup, waits and handoffs. Require both elapsed time below 100 seconds and
+UTC strictly before expiry at each handoff. Never extend the deadline on
+retry or clock rollback. If setup stalls, discard pending requests and preserve
+recovery. A committed nonce stays spent. Test the cap with injected delays
+and validate it in software simulation before enabling this path.
+
+### Pending work and recovery (Phase 4)
 
 Nonce consumption reserves one use. It does not grant unconditional permission
 to start later. Revocation committed before reservation prevents consumption.
@@ -200,16 +224,36 @@ arm but before takeoff, suppress takeoff and use existing protected recovery.
 Preserve cleanup for an uncertain arm acknowledgement. Once takeoff has been
 attempted, never gate recovery or landing on a key, database or control file.
 
-A database read alone leaves a check-to-send gap. The trusted launcher must
-serialize each last check and command handoff with publication of the stop
-using a shared local interprocess admission lock, independent of SQLite.
-Acquire admission before SQLite, finish the transaction, then hand off the
-command before releasing admission. Release before waiting for acknowledgement.
-No queued command may cross that boundary later without a new check. If the
-adapter cannot expose a bounded handoff, block integration until this contract
-is testable. A stop that wins prevents the handoff. An already handed-off
-command cannot be recalled. This is a dispatch guarantee, not a guarantee
-about when the simulator responds. A stop must never wait on recovery.
+### Stop and command ordering (Phase 4)
+
+The trusted supervisor exclusively owns the simulator command channel and
+serializes stop and final handoff. Workers can submit requests but cannot
+send directly, retain a dispatch permit or hold a lock needed to close
+admission. The adapter must enforce this separation. No command may be
+queued downstream for later unchecked delivery.
+
+- On an authenticated stop, latch admission closed, invalidate outstanding
+  requests and acknowledge closure **within two seconds** of supervisor
+  receipt, even if a worker holds a database or file lock indefinitely.
+  This is a proposed test target for a responsive supervisor. The stop path
+  never waits for a worker, SQLite, configuration publication or recovery.
+  Run blocking checks outside this path. Give stop priority over queued work.
+- Bind check results to one request and the current admission epoch. Every
+  stop invalidates that epoch, including pending enable requests. Serialize
+  the final epoch, deadline and enabled checks with the bounded, nonblocking
+  handoff in the supervisor. Discard stale results even after reopening.
+  A handoff that already won cannot be recalled. Release control before
+  waiting for acknowledgement. Recovery remains independent.
+- Report admission closed, durable stop recorded and database revocation
+  committed separately. If closure is unconfirmed at two seconds, report
+  **stop unconfirmed**, prohibit automatic restart or re-enable and escalate
+  to the operator. Never kill a process responsible for recovery. An
+  unresponsive or compromised supervisor is outside this guarantee.
+  After restart reconcile outstanding stop requests with the administrator
+  before enabling, even if the file still says enabled.
+
+Block online integration until these properties are demonstrated. Phase 1
+supports offline registry operations only. It has no command channel.
 
 ## Evidence, migration and limits
 
@@ -237,40 +281,58 @@ about when the simulator responds. A stop must never wait on recovery.
   the installation and provision a fresh UUID and key before resuming.
   An old database with a different key or generation fails the
   external pin check. Silent rollback within one generation can still erase
-  spent nonces. A key-history checkpoint alone would not detect that loss.
+  spent nonces. With a trustworthy clock, a replay still has to pass expiry
+  and the remaining-lifetime rule. Signed lifetime is at most 300 seconds
+  (default 120) from issuance. The 30-second future-issuance allowance means
+  first acceptance can precede that timestamp by up to 30 seconds. These
+  bounds do not hold under clock rollback. A key-history checkpoint alone
+  cannot detect loss of nonce rows.
   Independent nonce-state anchoring remains future work. No distributed revocation, hardware
   security module, multi-approver quorum or production assurance is claimed.
 
 ## Acceptance criteria before enabling normal use
 
-| Test | Required result |
-| --- | --- |
-| Private file exists, unsafe permissions, wrong passphrase or cancelled review | No overwrite, approval or secret disclosure |
-| Change ID, version, installation or a reviewed field after signing | Refused before nonce consumption |
-| Unenrolled key, embedded key, legacy envelope or missing database | Refused with no fallback or automatic initialization |
-| Valid signature over a policy violation | Refused with nonce unspent |
-| Rotate A to B while A's approval is fresh | A refused, fresh B accepted exactly once |
-| B signs an already consumed nonce from A | Replay refused across keys |
-| Two independent connections race revoke and authorize in both orders | Only the transaction ordering described above is possible |
-| Lock wait crosses expiry or storage fails | No dispatch |
-| Revoke B, backdate an approval, then attempt re-enrollment of B | Both refused, fresh C required |
-| Abort rotation before commit | A remains in SQLite, B is absent and admission stays stopped |
-| Crash after commit before publishing the new pin | Startup and pending dispatch refuse until reconciled |
-| Stop after nonce consumption during connection | No arm or takeoff, nonce remains spent |
-| Revoke after arm before takeoff | No takeoff, protected recovery runs even if SQLite is unavailable |
-| Race stop against each command handoff in both orders | No handoff after stop wins, no cancellation of recovery |
-| Substitute an active key directly in SQLite at startup or during a run | Reject on independent pin mismatch |
-| Restore a pre-revocation backup under the current pin | Refuse, require a new installation and key for restore |
-| Supply escape sequences, bidi marks, line breaks and a fake approval in description | Inert single-line text, separate confirmation, unchanged signed bytes |
-| Unexpected WAL or synchronous setting on a second connection | Refuse before writes, close handles even on errors |
-| Export with unapproved encryption parameters | No private file published |
-| Restore historical bundle for review | Old signature can be inspected without restoring authority |
-| Run the three PX4 software cases | Check results separately from evidence completeness, verify chains and inspect replay ledger |
+1. Offline registry, independent pin, rotation, recovery and durability.
+2. Signed v2 verification and nonce transactions in isolation.
+3. Key generation and human review tools.
+4. Supervisor, both run paths, adapter and acceptance harness cutover.
 
-Implement in reviewable stages. First test the state transitions and transaction
-ordering in isolation. Then introduce signed v2 bindings and the review tools.
-Switch both run paths and the acceptance harness together after those tests pass.
-Keep the current release behavior unchanged until cutover.
+Each row belongs to its earliest required phase. Repeat earlier tests at
+cutover. Add the applicable interprocess lock and stop tests to the existing
+`windows-audit` CI job alongside Linux coverage. Phase 1 needs no MAVSDK
+adapter. Keep normal runtime behavior unchanged until Phase 4 passes.
+
+| Phase | Test | Required result |
+| --- | --- | --- |
+| 1 | Abort rotation before commit | A remains in SQLite, B is absent and admission stays stopped |
+| 1 | Crash after commit before publishing the new pin | Registry remains disabled until reconciled |
+| 1 | Substitute an active key directly in SQLite before opening the registry | Reject on independent pin mismatch |
+| 1 | Restore a pre-revocation backup under the current pin | Refuse, require a new installation and key for restore |
+| 1 | Unexpected WAL or synchronous setting on a second connection | Refuse before writes, close handles even on errors |
+| 1 | Rotate, revoke, then try to enroll a retired or revoked key | Exactly one or zero active keys as intended, no reactivation |
+| 1 | Contend for the administrator lock on Linux and Windows | Bounded timeout, no partial update, handles released |
+| 2 | Change ID, version, installation or a reviewed field after signing | Refused before nonce consumption |
+| 2 | Unenrolled key, embedded key, legacy envelope or missing database | Refused with no fallback or automatic initialization |
+| 2 | Valid signature over a policy violation | Refused with nonce unspent |
+| 2 | Rotate A to B while A's approval is fresh | A refused, fresh B accepted exactly once |
+| 2 | B signs an already consumed nonce from A | Replay refused across keys |
+| 2 | Two independent connections race revoke and authorize in both orders | Only the transaction ordering described above is possible |
+| 2 | Lock wait crosses expiry or storage fails | No dispatch |
+| 2 | Revoke B, backdate an approval, then attempt re-enrollment of B | Both refused, fresh C required |
+| 2 | Restore historical bundle for review | Old signature can be inspected without restoring authority |
+| 2 | Restore nonce history within a generation after expiry | Expired approval refused even if its nonce row is missing |
+| 2 | Reserve with 99, 100 and 101 seconds left, including lock delay | First two refused unspent, last eligible if all other checks pass |
+| 3 | Private file exists, unsafe permissions, wrong passphrase or cancelled review | No overwrite, approval or secret disclosure |
+| 3 | Supply escape sequences, bidi marks, line breaks and a fake approval in description | Inert single-line text, separate confirmation, unchanged signed bytes |
+| 3 | Export with unapproved encryption parameters | No private file published |
+| 3 | Request a MAVSDK lifetime at or below the dispatch cap | No approval issued |
+| 4 | Stop after nonce consumption during connection | No arm or takeoff, nonce remains spent |
+| 4 | Revoke after arm before takeoff | No takeoff, protected recovery runs even if SQLite is unavailable |
+| 4 | Race stop against each command handoff in both orders | No handoff after stop wins, no cancellation of recovery |
+| 4 | Run the three PX4 software cases | Check results separately from evidence completeness, verify chains and inspect replay ledger |
+| 4 | Stall setup to the deadline or advance UTC to expiry after reservation | No new handoff, nonce spent, recovery available |
+| 4 | Hold a worker lock indefinitely on Linux and Windows | Supervisor closes admission within two seconds, late results rejected even after re-enable |
+| 4 | Lose supervisor acknowledgment or fail durable stop publication | Report actual partial state, no automatic reopening or recovery termination |
 
 ## References
 
