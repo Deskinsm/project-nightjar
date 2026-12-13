@@ -111,26 +111,7 @@ def verify_approval(
     max_clock_skew_seconds: int = 30,
     max_lifetime_seconds: int = 300,
 ) -> ApprovalPayload:
-    if not isinstance(public_key, Ed25519PublicKey) or not valid_ed25519_point(
-        public_key.public_bytes_raw()
-    ):
-        raise ApprovalError("Invalid Ed25519 public point")
-
-    try:
-        signature = base64.b64decode(
-            envelope.signature_b64,
-            validate=True,
-        )
-    except ValueError as exc:
-        raise ApprovalError("Approval signature is not valid base64.") from exc
-
-    try:
-        public_key.verify(
-            signature,
-            approval_signing_bytes(envelope.payload),
-        )
-    except InvalidSignature as exc:
-        raise ApprovalError("Approval signature is invalid.") from exc
+    verify_signature(envelope.payload, envelope.signature_b64, public_key)
 
     current_time = int(time.time()) if now_unix is None else now_unix
     payload = envelope.payload
@@ -161,3 +142,29 @@ def verify_approval(
         raise ApprovalError("Approval does not authorize this executor.")
 
     return payload
+
+
+def verify_signature(
+    payload: ApprovalPayload, signature_b64: str, public_key: Ed25519PublicKey
+) -> None:
+    """Verify signed bytes only. This alone grants no authority."""
+    if not isinstance(public_key, Ed25519PublicKey) or not valid_ed25519_point(
+        public_key.public_bytes_raw()
+    ):
+        raise ApprovalError("Invalid Ed25519 public point")
+
+    try:
+        signature = base64.b64decode(
+            signature_b64,
+            validate=True,
+        )
+    except ValueError as exc:
+        raise ApprovalError("Approval signature is not valid base64.") from exc
+
+    try:
+        public_key.verify(
+            signature,
+            approval_signing_bytes(payload),
+        )
+    except InvalidSignature as exc:
+        raise ApprovalError("Approval signature is invalid.") from exc
