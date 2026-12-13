@@ -13,6 +13,15 @@ from nightjar_forensics import analyze, main
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
+def test_known_reason_codes_match_rejection_enum() -> None:
+    """Drift guard: a new Rejection code must be added to KNOWN_REASON_CODES."""
+    from nightjar_forensics import KNOWN_REASON_CODES
+
+    from nightjar.audit import Rejection
+
+    assert KNOWN_REASON_CODES == {item.code for item in Rejection}
+
+
 def test_analyze_sample_ledger() -> None:
     report = analyze(FIXTURES / "sample_rejections.jsonl")
 
@@ -123,6 +132,7 @@ def test_invalid_utf8_is_malformed(tmp_path: Path) -> None:
     assert report["incomplete"] is True
     assert report["malformed_records"] == 1
     assert report["valid_rejections"] == 0
+    assert report["total_lines"] is None
 
 
 def test_unparseable_timestamp_is_incomplete(tmp_path: Path) -> None:
@@ -167,6 +177,26 @@ def test_non_hex_hash_is_malformed(tmp_path: Path) -> None:
     assert report["incomplete"] is True
 
 
-def test_missing_ledger(tmp_path: Path) -> None:
+def test_unicode_line_separator_stays_one_record(tmp_path: Path) -> None:
+    """U+2028 inside a JSON string must not split the record."""
+    line = json.dumps(
+        {
+            "timestamp_utc": "2026-12-03T00:00:00+00:00",
+            "mission_id": None,
+            "event": "mission_rejected",
+            "details": {
+                "reason_code": "policy_violation",
+                "mission_sha256": None,
+                "note": "a\u2028b",
+            },
+        }
+    )
+    path = tmp_path / "u2028.jsonl"
+    path.write_text(line + "\n", encoding="utf-8")
+    report = analyze(path)
+    assert report["total_lines"] == 1
+    assert report["valid_rejections"] == 1
+    assert report["malformed_records"] == 0
+    assert report["incomplete"] is False
     code = main([str(tmp_path / "missing.jsonl")])
     assert code == 2

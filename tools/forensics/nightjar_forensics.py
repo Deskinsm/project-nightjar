@@ -75,7 +75,16 @@ def analyze(path: Path) -> dict[str, Any]:
         # only if the whole file is valid; otherwise stop.
         return _incomplete_decode_report(path)
 
-    for raw in text.splitlines():
+    # Split only on LF so a U+2028 inside a record is not a new line.
+    # An empty file has no lines. A final newline does not create an extra line.
+    if not text:
+        lines: list[str] = []
+    else:
+        lines = text.split("\n")
+        if text.endswith("\n"):
+            lines = lines[:-1]
+
+    for raw in lines:
         total_lines += 1
         line = raw.strip()
         if not line:
@@ -185,7 +194,7 @@ def _incomplete_decode_report(path: Path) -> dict[str, Any]:
     return {
         "unverified": True,
         "incomplete": True,
-        "total_lines": 0,
+        "total_lines": None,
         "valid_rejections": 0,
         "malformed_records": 1,
         "non_rejection_records": 0,
@@ -216,7 +225,9 @@ def _print_human(report: dict[str, Any]) -> None:
     else:
         print("Analysis status: complete for well-formed rejection records")
     print()
-    print(f"Total lines: {report['total_lines']}")
+    print(
+        f"Total lines: {report['total_lines'] if report['total_lines'] is not None else 'unavailable'}"
+    )
     print(f"Valid rejections: {report['valid_rejections']}")
     print(f"Malformed records: {report['malformed_records']}")
     print(f"Non-rejection records: {report['non_rejection_records']}")
@@ -296,7 +307,17 @@ def main(argv: list[str] | None = None) -> int:
     _print_human(report)
 
     if args.json is not None:
-        args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        problem = _refuse_json_path(args.ledger, args.json)
+        if problem:
+            print(problem, file=sys.stderr)
+            return 2
+        try:
+            # "x" makes the no-overwrite check atomic with the create.
+            with args.json.open("x", encoding="utf-8") as handle:
+                handle.write(json.dumps(report, indent=2) + "\n")
+        except FileExistsError:
+            print("Refusing to overwrite an existing file. Choose a new path.", file=sys.stderr)
+            return 2
         print("\nJSON report written.")
 
     return 0
