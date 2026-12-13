@@ -1,0 +1,1320 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Evidence inspector · Nightjar Observatory</title>
+<style>
+* {
+  box-sizing: border-box;
+}
+:root {
+  color-scheme: dark;
+  --bg: #090e15;
+  --panel: #101821;
+  --line: #25313e;
+  --muted: #9dacbe;
+  --mint: #5eeac2;
+  --ice: #98c9fa;
+  --bad: #ff9688;
+  --gold: #efc276;
+  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: #edf3fc;
+  font:
+    14px/1.45 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Arial,
+    sans-serif;
+}
+button,
+select {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+button,
+select,
+.pill,
+.brand,
+.inline,
+.head,
+nav,
+.tools,
+.switch,
+.status {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+button:hover,
+select:hover {
+  color: white;
+  background: #213141;
+}
+button:focus-visible,
+select:focus-visible,
+a:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+.wrap {
+  width: min(1184px, 92%);
+  margin: auto;
+}
+header {
+  border-bottom: 1px solid var(--line);
+  background: #0d141d;
+}
+nav,
+.head,
+.switch {
+  justify-content: space-between;
+}
+nav {
+  height: 68px;
+}
+.brand {
+  font-size: 17px;
+  letter-spacing: -0.45px;
+}
+.brand svg {
+  width: 39px;
+  height: 39px;
+  stroke: none;
+}
+.brand strong {
+  font-size: 19px;
+}
+.brand span {
+  color: #b1bece;
+  border-left: 1px solid #3a4655;
+  padding-left: 15px;
+  margin-left: 6px;
+}
+.tools {
+  gap: 16px;
+}
+.muted,
+footer,
+.quiet {
+  color: var(--muted);
+}
+.quiet,
+.outline,
+select,
+.icon {
+  padding: 9px 13px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.outline,
+select,
+.icon {
+  border: 1px solid #334252;
+  background: #131e2b;
+}
+select {
+  appearance: none;
+  width: 100%;
+  padding: 11px 38px 11px 40px;
+  font-size: 14px;
+  color: #f2f7ff;
+}
+option {
+  background: #14202d;
+}
+.picker {
+  position: relative;
+  min-width: 229px;
+}
+.picker svg {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  left: 13px;
+  color: var(--muted);
+}
+.picker svg:last-child {
+  left: auto;
+  right: 12px;
+}
+.status {
+  color: #b7c6d6;
+  font-size: 13px;
+  gap: 8px;
+}
+.status:before,
+.dot {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mint);
+  box-shadow: 0 0 10px #61ecc55e;
+}
+h1,
+h2,
+h3,
+p,
+dl,
+dd {
+  margin: 0;
+}
+h1 {
+  font-size: clamp(28px, 3vw, 36px);
+  letter-spacing: -1.3px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+h2 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.4px;
+}
+h3 {
+  font-size: 23px;
+  letter-spacing: -0.7px;
+  font-weight: 550;
+}
+.title {
+  margin: 32px 0 23px;
+  flex-wrap: wrap;
+  gap: 18px;
+}
+.title p {
+  color: var(--muted);
+  margin-top: 6px;
+}
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  overflow: hidden;
+  min-width: 0;
+}
+.hero {
+  position: relative;
+  background: linear-gradient(105deg, #121f2d, #0b222b);
+  border-color: #294451;
+}
+.hero canvas {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  height: 100%;
+  width: 46%;
+  pointer-events: none;
+}
+.info {
+  position: relative;
+  padding: 24px 28px;
+}
+.label,
+.tag,
+.index {
+  font: 11px/1.4 var(--mono);
+  letter-spacing: 1.3px;
+  text-transform: uppercase;
+  font-weight: 600;
+  color: #9aadc0;
+}
+.tag {
+  color: var(--mint);
+}
+.name {
+  margin: 7px 0 21px;
+  gap: 15px;
+  flex-wrap: wrap;
+}
+.name h2 {
+  font-size: 26px;
+  letter-spacing: -0.8px;
+}
+.pill {
+  border: 1px solid currentColor;
+  border-color: color-mix(in srgb, currentColor 27%, transparent);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  font-size: 12px;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-weight: 500;
+}
+.pill svg {
+  width: 14px;
+  height: 14px;
+}
+.good {
+  color: var(--mint);
+}
+.bad {
+  color: var(--bad);
+}
+.warn {
+  color: var(--gold);
+}
+.metrics {
+  display: flex;
+  gap: 0;
+  flex-wrap: wrap;
+}
+.metrics > div {
+  padding: 0 27px;
+  border-left: 1px solid #304453;
+}
+.metrics > div:first-child {
+  padding-left: 0;
+  border: 0;
+}
+.metrics dt {
+  color: #abbccd;
+  font-size: 13px;
+  margin-bottom: 5px;
+}
+.metrics dd {
+  font-weight: 550;
+  font-size: 16px;
+  letter-spacing: -0.2px;
+}
+.metrics dd svg {
+  width: 17px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: 1.08fr 1fr;
+  gap: 20px;
+  margin-top: 20px;
+  align-items: start;
+}
+.bar {
+  padding: 16px 21px;
+  min-height: 66px;
+  border-bottom: 1px solid var(--line);
+}
+.bar h2 svg {
+  color: #a4b8ce;
+}
+.count {
+  font: 12px var(--mono);
+  border: 1px solid #314052;
+  color: #becadb;
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+.bar .picker {
+  min-width: 0;
+}
+.bar select {
+  font-size: 12px;
+  padding: 7px 26px 7px 12px;
+}
+.bar .picker svg:last-child {
+  width: 14px;
+  right: 8px;
+}
+#rows {
+  padding: 8px;
+}
+.row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 30px 58px 1fr auto;
+  position: relative;
+  text-align: left;
+  min-height: 49px;
+  padding: 7px 13px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  gap: 13px;
+}
+.row:before {
+  content: "";
+  height: 100%;
+  width: 1px;
+  position: absolute;
+  left: 27px;
+  top: -50%;
+  background: #354353;
+}
+.row:first-child:before {
+  display: none;
+}
+.row[aria-pressed="true"] {
+  background: #113235;
+  border-color: #287568;
+  color: #8ff6d7;
+}
+.row[aria-pressed="true"]:before,
+.row[aria-pressed="true"] + .row:before {
+  height: 20%;
+  top: -2%;
+}
+.node {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 29px;
+  height: 29px;
+  background: #1a2a3b;
+  color: var(--ice);
+  z-index: 1;
+}
+.node svg {
+  width: 16px;
+  height: 16px;
+}
+.row[aria-pressed="true"] .node {
+  background: #1a524e;
+  color: var(--mint);
+}
+.row time,
+.mono,
+pre,
+.index {
+  font-family: var(--mono);
+}
+.row time {
+  color: #aab9ca;
+  font-size: 12px;
+}
+.row strong {
+  font-weight: 500;
+}
+.row > svg {
+  width: 17px;
+}
+.row[aria-pressed="true"].broken {
+  background: #372227;
+  border-color: #914c4d;
+  color: var(--bad);
+}
+.row.broken .node {
+  background: #542f36;
+  color: var(--bad);
+}
+.view {
+  padding: 22px;
+}
+.switch {
+  margin-bottom: 7px;
+}
+.index {
+  color: var(--mint);
+  letter-spacing: 1px;
+}
+.icon {
+  padding: 6px;
+}
+.icon svg {
+  width: 16px;
+}
+button:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: none;
+}
+.segment {
+  border: 1px solid #2e3a49;
+  border-radius: 8px;
+  display: flex;
+  background: #0a111a;
+  padding: 3px;
+}
+.segment button {
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 5px;
+  color: #afbdcc;
+  padding: 5px 11px;
+  gap: 5px;
+}
+.segment button[aria-pressed="true"] {
+  color: white;
+  background: #28384a;
+}
+.view p,
+.note,
+dialog p {
+  color: #aec0d2;
+  line-height: 1.55;
+  margin: 7px 0 15px;
+}
+.fields > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 9px 0;
+}
+.fields dt {
+  color: var(--muted);
+}
+.fields dd {
+  font-size: 13px;
+  text-align: right;
+  overflow-wrap: anywhere;
+  max-width: 65%;
+}
+.fields .mono {
+  font-size: 12px;
+}
+.hash {
+  margin-top: 13px;
+  padding: 15px 16px;
+  background: #0a121b;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+}
+.hash .head {
+  font-size: 12px;
+  color: #b2c2d4;
+}
+.hash code {
+  font: 12px/1.6 var(--mono);
+  overflow-wrap: anywhere;
+  color: #c2d6e9;
+  display: block;
+  margin-top: 5px;
+}
+.hash > div + div {
+  margin-top: 13px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.copy {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 3px;
+  border-radius: 4px;
+}
+.copy svg {
+  width: 15px;
+  height: 15px;
+}
+details {
+  margin-top: 12px;
+  color: #aec0d2;
+  font-size: 13px;
+}
+summary {
+  cursor: pointer;
+}
+pre {
+  font-size: 12px;
+  color: #c6e5fb;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  background: #0a111b;
+  padding: 14px;
+  border-radius: 8px;
+}
+footer {
+  padding: 20px 0 32px;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.notice {
+  border: 1px solid #804345;
+  border-radius: 10px;
+  margin-top: 16px;
+  padding: 14px 18px;
+  background: #291e24;
+  gap: 13px;
+}
+.notice p {
+  flex: 1;
+}
+.notice button {
+  color: var(--bad);
+  text-decoration: underline;
+}
+[hidden] {
+  display: none !important;
+}
+dialog {
+  width: min(460px, 92vw);
+  color: inherit;
+  background: #121e2a;
+  padding: 24px;
+  border: 1px solid #395068;
+  border-radius: 16px;
+}
+dialog::backdrop {
+  background: #04080dd9;
+}
+dialog h3 {
+  font-size: 17px;
+  margin-top: 20px;
+}
+dialog p {
+  font-size: 14px;
+}
+.mobile {
+  display: none;
+}
+#toast {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: #d2fff3;
+  color: #102e2a;
+  z-index: 2;
+}
+#toast:empty {
+  display: none;
+}
+@media (max-width: 960px) {
+  .metrics > div {
+    padding: 0 16px;
+  }
+  .hero canvas {
+    width: 35%;
+  }
+  .grid {
+    gap: 12px;
+    grid-template-columns: 1fr 1fr;
+  }
+  .row {
+    gap: 8px;
+    padding-inline: 8px;
+  }
+  .row:before {
+    left: 22px;
+  }
+  .bar {
+    padding: 14px;
+  }
+  .view {
+    padding: 16px;
+  }
+}
+@media (max-width: 800px) {
+  .grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .hero canvas {
+    width: 30%;
+    opacity: 0.65;
+  }
+  .mobile {
+    display: flex;
+  }
+  .title {
+    margin: 22px 0 16px;
+  }
+  .title .tools {
+    width: 100%;
+    gap: 8px;
+  }
+  .title .picker {
+    min-width: 0;
+    flex: 1;
+  }
+  .outline {
+    padding: 11px 12px;
+  }
+  .brand span {
+    font-size: 14px;
+    padding-left: 9px;
+    margin-left: 0;
+  }
+  .bar {
+    min-height: 60px;
+  }
+  .tools {
+    gap: 8px;
+  }
+  .icon {
+    padding: 9px;
+  }
+  .segment button {
+    padding: 7px 12px;
+  }
+  .info {
+    padding: 19px;
+  }
+  .row {
+    min-height: 51px;
+  }
+  .notice {
+    flex-wrap: wrap;
+  }
+  .notice button {
+    white-space: nowrap;
+  }
+  .mobile.quiet {
+    margin: auto;
+    padding: 12px;
+  }
+  footer {
+    gap: 5px;
+  }
+}
+@media (max-width: 620px) {
+  .hero canvas {
+    width: 51%;
+    height: 99px;
+    bottom: auto;
+    top: 0;
+    opacity: 0.75;
+    mask-image: linear-gradient(black 65%, transparent);
+  }
+  .metrics {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 15px 0;
+  }
+  .metrics > div {
+    border: 0;
+    padding: 0;
+  }
+  .metrics dt {
+    margin: 0 0 2px;
+    font-size: 12px;
+  }
+  .metrics dd {
+    font-size: 15px;
+  }
+  .name {
+    display: block;
+    margin: 4px 0 16px;
+  }
+  .name h2 {
+    font-size: 21px;
+  }
+  .pill {
+    display: inline-flex;
+    margin-top: 4px;
+  }
+  .brand strong {
+    font-size: 17px;
+  }
+  .brand svg {
+    width: 29px;
+  }
+  .status {
+    font-size: 0;
+    gap: 0;
+  }
+  nav {
+    height: 55px;
+  }
+  .quiet {
+    padding: 6px;
+  }
+  .tools .outline {
+    font-size: 13px;
+    gap: 6px;
+  }
+  .picker select {
+    font-size: 13px;
+    padding-left: 32px;
+    padding-right: 28px;
+  }
+  .picker svg {
+    left: 9px;
+    width: 16px;
+  }
+  .picker svg:last-child {
+    right: 8px;
+  }
+  .title p {
+    font-size: 13px;
+  }
+  .row {
+    font-size: 13px;
+  }
+  .row time {
+    font-size: 11px;
+  }
+  .row strong {
+    line-height: 1.3;
+  }
+  .view h3 {
+    font-size: 21px;
+  }
+  .bar h2 {
+    font-size: 16px;
+  }
+  .notice p {
+    flex-basis: 80%;
+  }
+}
+@media (max-width: 370px) {
+  .title .tools {
+    flex-wrap: wrap;
+  }
+  .title .picker {
+    flex-basis: 100%;
+  }
+  .brand span {
+    display: none;
+  }
+  .bar h2 > svg {
+    display: none;
+  }
+  .row {
+    grid-template-columns: 30px 54px 1fr auto;
+    font-size: 12px;
+  }
+}
+/* File previews may strip scripts without honoring noscript. */
+html:not(.ready) :is(#interactive, #help, #guide), .ready #preview { display: none }
+#preview .row { align-items: center }
+#preview .row[aria-current] { background: #113235; color: var(--mint); border-color: #287568 }
+#preview .row .node { font: 12px var(--mono) }
+#preview .events { padding: 8px }
+#preview .caption { font-size: 13px; line-height: 1.6; margin: 12px 0 0; color: #b7c6d6 }
+#preview .bar { min-height: 56px }
+#preview h3 { margin-top: 7px }
+#preview .tag { font-size: 11px }
+#preview .grid { grid-template-columns: .9fr 1.1fr }
+pre { font-size: 13px; color: #b7c6d6; margin: 10px 0 0; border: 1px solid var(--line); tab-size: 2 }
+pre .key { color: #9bceff }
+pre .string { color: #85e6cb }
+pre .number { color: #ffd18b }
+@media(max-width:800px) {
+  #preview .grid { grid-template-columns: 1fr }
+  #preview .events-panel { order: 2 }
+  pre { padding: 10px }
+}
+</style>
+</head>
+<body>
+<header><nav class="wrap">
+<div class="brand"><svg viewBox="0 0 48 42" aria-hidden="true"><path fill="#67efd1" d="M0 5 21 13 27 21 45 1 34 24 22 32 24 23Z"/><path fill="#29a99c" d="M1 5 21 13 27 21 17 15Z M21 33 34 24 15 41Z"/><path fill="#adffeb" d="M26 17 30 11 37 11 32 14 27 21Z"/></svg><strong>Nightjar</strong><span>Observatory</span></div>
+<div class="tools"><span class="status">Offline</span><button class="quiet" id="help"><i data-icon="help"></i>Guide</button></div>
+</nav></header>
+<main class="wrap">
+<!-- preview start --><section id="preview">
+<div class="title"><h1>Evidence inspector</h1>
+<p>Static preview · Open in a browser with JavaScript for all four samples.</p></div>
+<div class="panel hero info"><div class="tag">Synthetic mission log</div>
+<div class="inline name"><h2>Cascade 07</h2><span class="pill good">Completed</span></div>
+<dl class="metrics"><div><dt>Chain integrity</dt><dd class="good">Consistent</dd></div>
+<div><dt>Sample checkpoint</dt><dd class="good">Matched</dd></div>
+<div><dt>Records</dt><dd>10</dd></div><div><dt>Duration</dt><dd>30 s</dd></div></dl>
+<p class="caption">Precomputed checks · No authorization granted</p></div>
+<div class="grid"><section class="panel events-panel">
+<div class="head bar"><h2>Timeline</h2><span class="label">UTC</span></div>
+<div class="events"><div class="row"><span class="node">01</span><time>14:32:00</time><strong>Mission started</strong><span class="good">✓</span></div>
+<div class="row"><span class="node">02</span><time>14:32:01</time><strong>Home check · pre-arm</strong><span class="good">✓</span></div>
+<div class="row" aria-current="step"><span class="node">03</span><time>14:32:02</time><strong>Takeoff started</strong><span class="good">✓</span></div>
+<div class="row"><span class="node">04</span><time>14:32:03</time><strong>Home check · post-arm</strong><span class="good">✓</span></div>
+<div class="row"><span class="node">05</span><time>14:32:09</time><strong>Takeoff completed</strong><span class="good">✓</span></div>
+<div class="row"><span class="node">06</span><time>14:32:10</time><strong>Hold started</strong><span class="good">✓</span></div>
+<div class="row"><span class="node">07</span><time>14:32:20</time><strong>Hold completed</strong><span class="good">✓</span></div>
+<div class="row"><span class="node">08</span><time>14:32:21</time><strong>Landing started</strong><span class="good">✓</span></div>
+<div class="row"><span class="node">09</span><time>14:32:29</time><strong>Landing completed</strong><span class="good">✓</span></div>
+<div class="row"><span class="node">10</span><time>14:32:30</time><strong>Mission completed</strong><span class="good">✓</span></div></div></section>
+<section class="panel"><div class="head bar"><h2>Record details</h2>
+<span class="tag">Line 03 / 10</span></div>
+<div class="view"><div class="index">14:32:02 UTC</div>
+<h3>Takeoff started</h3>
+<p>The recorded request specifies a target altitude of 5 m above home.</p>
+<div class="label">Formatted JSON</div><pre>{
+  <span class="key">"chain_version"</span>: <span class="string">"nightjar-audit-v1"</span>,
+  <span class="key">"details"</span>: {
+    <span class="key">"action"</span>: {
+      <span class="key">"altitude_m"</span>: <span class="number">5.0</span>,
+      <span class="key">"type"</span>: <span class="string">"takeoff"</span>
+    },
+    <span class="key">"executor"</span>: <span class="string">"mavsdk"</span>,
+    <span class="key">"sequence"</span>: <span class="number">1</span>
+  },
+  <span class="key">"event"</span>: <span class="string">"action_started"</span>,
+  <span class="key">"mission_id"</span>: <span class="string">"a1b2c3d4-e5f6-7890-abcd-ef1234567890"</span>,
+  <span class="key">"previous_sha256"</span>: <span class="string">"f889de85b026e9f48298e77b0aecaa873852315103168d44efd04c2f7d14214d"</span>,
+  <span class="key">"record_sha256"</span>: <span class="string">"e71568bd768a94407b84f3f23835fdb5d79d4395048040c066abc5d64cbee77e"</span>,
+  <span class="key">"timestamp_utc"</span>: <span class="string">"2026-12-12T14:32:02+00:00"</span>
+}</pre>
+</div></section></div></section><!-- preview end -->
+<div id="interactive">
+<div class="head title">
+<div><h1>Evidence inspector</h1><p>Explore synthetic audit logs and precomputed integrity checks.</p></div>
+<div class="tools">
+<div class="picker"><i data-icon="layers"></i><select id="scenario" aria-label="Sample scenario">
+<option value="0">Completed mission</option><option value="1">Replay rejection</option><option value="2">Controlled failure</option><option value="3">Edited record</option>
+</select><i data-icon="down"></i></div>
+<button class="outline" id="edit"></button>
+</div></div>
+<section class="panel hero" aria-label="Sample overview">
+<canvas id="terrain" aria-hidden="true"></canvas>
+<div class="info" aria-live="polite">
+<div class="tag" id="type"></div>
+<div class="inline name"><h2 id="mission"></h2><span id="outcome" class="pill"></span></div>
+<dl class="metrics" id="metrics"></dl></div>
+</section>
+<div id="alert" class="inline notice" hidden><i data-icon="alert"></i><p>Line 3 changed from <b>5 m</b> to <b>8 m</b>. The stored hash stayed the same. Verification stopped here.</p><button id="jump">Inspect line 3</button></div>
+<div class="grid">
+<section class="panel" id="timeline" tabindex="-1">
+<div class="head bar"><h2 class="inline"><i data-icon="timeline"></i>Timeline <span class="count" id="count"></span></h2>
+<div class="picker"><select id="filter" aria-label="Filter timeline"></select><i data-icon="down"></i></div></div>
+<div id="rows"></div>
+</section>
+<section class="panel" id="detail" tabindex="-1">
+<div class="head bar"><h2 class="inline"><i data-icon="file"></i>Record details</h2>
+<div class="segment"><button id="summary" aria-pressed="true">Summary</button><button id="json" aria-pressed="false">JSON</button></div></div>
+<div class="view">
+<div class="switch"><span class="index" id="line" aria-live="polite"></span>
+<div class="inline"><button id="prev" class="icon" aria-label="Previous visible record"><i data-icon="left"></i></button><button id="next" class="icon" aria-label="Next visible record"><i data-icon="right"></i></button></div></div>
+<div id="content"></div>
+</div>
+<button class="mobile quiet" id="back"><i data-icon="up"></i>Back to timeline</button>
+</section>
+</div>
+</div>
+<footer class="head"><span>Simulation only · Built-in samples · Read-only</span><span>No authorization or execution available</span></footer>
+</main>
+<dialog id="guide" aria-labelledby="guide-title">
+<div class="head"><h2 id="guide-title">Reading the evidence</h2><button class="icon" id="close" aria-label="Close guide"><i data-icon="close"></i></button></div>
+<h3>Start with the timeline</h3><p>Pick an event to see its recorded fields and JSON. Switch samples to compare outcomes. The replay is a separate refusal for the same mission ID.</p>
+<h3>Try the edited sample</h3><p>Compare the takeoff altitude on line 3 with the original. One changed value breaks the integrity check. Later records are left unchecked.</p>
+<h3>What the checks mean</h3><p>Nightjar’s Python verifier checked these fictional samples when they were built. This page displays the saved results. It does not verify files in your browser.</p>
+<p>A consistent chain can still be rewritten. A checkpoint saved separately lets a reviewer check the history through a specific line. The checkpoints here are illustrative and stored with the examples.</p>
+<p>Neither a log entry nor a matching hash proves human approval. No files are uploaded and no commands are issued.</p>
+</dialog>
+<div id="toast" role="status"></div>
+<!-- fixture start --><script id="samples" type="application/json">[{"rows":["{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"description\": \"Take off to five meters, hold for ten seconds, and land. Restricted MAVSDK simulation example.\", \"executor\": \"mavsdk\", \"system_address\": \"simulation\"}, \"event\": \"mission_started\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"record_sha256\": \"9c07b713e849a0df78047188aa9f7d4b5d82bc3ac570956e817a16516235f4a6\", \"timestamp_utc\": \"2026-12-12T14:32:00+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"bound\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"frame_id\": \"home_ned_v1\", \"home_sha256\": \"28a16c700a5bfe2a9bd093beb6a408ff461501a80e201dcec71c4b8e5f33d212\", \"live\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"phase\": \"pre_arm\", \"within_tolerance\": true}, \"event\": \"home_check\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"08397a28262629dbd8bfb5834964745da337520a1ff11843d41d43b6a23bdd96\", \"record_sha256\": \"8402941badd15fbd6afb159407a7868740ad2487c67f51c5972ed53d98ccae3c\", \"timestamp_utc\": \"2026-12-12T14:32:01+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action\": {\"altitude_m\": 5.0, \"type\": \"takeoff\"}, \"executor\": \"mavsdk\", \"sequence\": 1}, \"event\": \"action_started\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"f889de85b026e9f48298e77b0aecaa873852315103168d44efd04c2f7d14214d\", \"record_sha256\": \"e71568bd768a94407b84f3f23835fdb5d79d4395048040c066abc5d64cbee77e\", \"timestamp_utc\": \"2026-12-12T14:32:02+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"bound\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"frame_id\": \"home_ned_v1\", \"home_sha256\": \"28a16c700a5bfe2a9bd093beb6a408ff461501a80e201dcec71c4b8e5f33d212\", \"live\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"phase\": \"post_arm\", \"within_tolerance\": true}, \"event\": \"home_check\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"8d0875a08f0462ee7d30744e9028dd165b68d0d3a88d3e39c255efc5c5adb327\", \"record_sha256\": \"6581e998b9c2edf675cd800af6d0007e669f68d52a7313550356f72c26203af2\", \"timestamp_utc\": \"2026-12-12T14:32:03+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action_type\": \"takeoff\", \"executor\": \"mavsdk\", \"sequence\": 1}, \"event\": \"action_completed\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"277b88266c77d9e640bc728e6b67ab13b3f0907d98e814b119fce11579606f7f\", \"record_sha256\": \"a0dcc7d7251fb5581b59aa73fcd0e29ce2cd315b8fea7a65db22072970682e43\", \"timestamp_utc\": \"2026-12-12T14:32:09+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action\": {\"duration_seconds\": 10, \"type\": \"hold\"}, \"executor\": \"mavsdk\", \"sequence\": 2}, \"event\": \"action_started\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"65f0a536c4ce7dc03fb8cb67b475044f16356ef43a1d8ed82a4aa38c1fddcf0b\", \"record_sha256\": \"37a4715a02376fe38517bd8f02ee60bd77e36466379eb8261053e8d76941aeeb\", \"timestamp_utc\": \"2026-12-12T14:32:10+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action_type\": \"hold\", \"executor\": \"mavsdk\", \"sequence\": 2}, \"event\": \"action_completed\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"557e60234edc622d27e7e789060cf8b27e7aea08b50b253beaf6744529753ebd\", \"record_sha256\": \"0165cbb4be91c67839b154c517d0c94c6d085ab66320056298ce7ed2e0bf35fd\", \"timestamp_utc\": \"2026-12-12T14:32:20+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action\": {\"type\": \"land\"}, \"executor\": \"mavsdk\", \"sequence\": 3}, \"event\": \"action_started\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"7ebb780d5baf78a3751b8d5d10f39ba0ad499c530ca4b656710005ec85990fb4\", \"record_sha256\": \"fd761578fa87701594be92ebf10589bec697fdb1fef2ae094a2ff5bb1eb064c5\", \"timestamp_utc\": \"2026-12-12T14:32:21+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action_type\": \"land\", \"executor\": \"mavsdk\", \"sequence\": 3}, \"event\": \"action_completed\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"131e58ea89c1ad0ce274a4173569796ab792922571870d9a8043c2ffb2fcdd48\", \"record_sha256\": \"517b9c03da2f7a3812cb1a63e57314f5cdbad32049d2a1da6f9e8c2a57d1a356\", \"timestamp_utc\": \"2026-12-12T14:32:29+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"executor\": \"mavsdk\"}, \"event\": \"mission_completed\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"810f5f2ba77e64d54332c4a211f68acbffdc2d86a8bf1ce5a73b9fd9c73677a9\", \"record_sha256\": \"aeac187ff84ad0fdde047aa2e487825207a54760cfa8574ed118dd2b38763aeb\", \"timestamp_utc\": \"2026-12-12T14:32:30+00:00\"}\n"],"head":"4874d8239938294c109248bb20779e9fadebc2ada083dd76183fee9964274e31","checkpoint":10},{"rows":["{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"command\": \"run\", \"executor\": \"mavsdk\", \"exit_code\": 4, \"message\": \"Approval nonce has already been used.\", \"mission_sha256\": \"3fd98a9072b520e95cdb9dfcfb9d9a1ed89b051667d3addbb0328b509ee07281\", \"reason_code\": \"approval_replay\"}, \"event\": \"mission_rejected\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"record_sha256\": \"de247524e665e42acfa30c7d955d9b0f27179138238741e5ea4db88b70c0cc01\", \"timestamp_utc\": \"2026-12-12T14:33:08+00:00\"}\n"],"head":"be556a0e1fe2c38df8d46840c8d570b701e2692911fffa8e260025436549a5da","checkpoint":null},{"rows":["{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"description\": \"Take off to five meters, hold for ten seconds, and land. Restricted MAVSDK simulation example.\", \"executor\": \"mavsdk\", \"system_address\": \"simulation\"}, \"event\": \"mission_started\", \"mission_id\": \"409f75f1-78ac-41e1-acfe-e4d8490c618c\", \"previous_sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"record_sha256\": \"88e708971047d8f18cfd37116665a0636d0c40a0e0f8d5fcf34b345d4271f261\", \"timestamp_utc\": \"2026-12-12T14:45:00+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"bound\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"frame_id\": \"home_ned_v1\", \"home_sha256\": \"28a16c700a5bfe2a9bd093beb6a408ff461501a80e201dcec71c4b8e5f33d212\", \"live\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"phase\": \"pre_arm\", \"within_tolerance\": true}, \"event\": \"home_check\", \"mission_id\": \"409f75f1-78ac-41e1-acfe-e4d8490c618c\", \"previous_sha256\": \"f46f7acf1511db770c37d58efeb93814d092c22e88ed83f724b46654f5f5875f\", \"record_sha256\": \"e769a56c5e533b9ec72d21f8179d6aa16d1e2e0ca095361a099544f7948a9fbd\", \"timestamp_utc\": \"2026-12-12T14:45:01+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action\": {\"altitude_m\": 5.0, \"type\": \"takeoff\"}, \"executor\": \"mavsdk\", \"sequence\": 1}, \"event\": \"action_started\", \"mission_id\": \"409f75f1-78ac-41e1-acfe-e4d8490c618c\", \"previous_sha256\": \"92f8f2aa07a7fc395146d770982a67f8e9db8d31ca648d603b872a4a69dec7bb\", \"record_sha256\": \"bd9fdb9ecf88dc02f931850e6d517b444ea29e136ac32586b71bf1ca4883c79c\", \"timestamp_utc\": \"2026-12-12T14:45:02+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"bound\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"frame_id\": \"home_ned_v1\", \"home_sha256\": \"28a16c700a5bfe2a9bd093beb6a408ff461501a80e201dcec71c4b8e5f33d212\", \"live\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"phase\": \"post_arm\", \"within_tolerance\": true}, \"event\": \"home_check\", \"mission_id\": \"409f75f1-78ac-41e1-acfe-e4d8490c618c\", \"previous_sha256\": \"49ecde78bd7b1fbf7cea020ecfeda6e35271ca4d5676732ad29c8775ab9d17dd\", \"record_sha256\": \"f4e75b70efb6df382f159d817334e4b4d6f8324e8ad1ca8f036fbf431179fc60\", \"timestamp_utc\": \"2026-12-12T14:45:03+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action_type\": \"takeoff\", \"executor\": \"mavsdk\", \"sequence\": 1}, \"event\": \"action_completed\", \"mission_id\": \"409f75f1-78ac-41e1-acfe-e4d8490c618c\", \"previous_sha256\": \"94ff4999f4938f35a485a9ba49bbab7778324513076808070b787b3430175bce\", \"record_sha256\": \"0e85c99b41f40c7efe4bb2a2ce68078994fe42afb716dfd267cd0b08bce314b1\", \"timestamp_utc\": \"2026-12-12T14:45:09+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action\": {\"duration_seconds\": 10, \"type\": \"hold\"}, \"executor\": \"mavsdk\", \"sequence\": 2}, \"event\": \"action_started\", \"mission_id\": \"409f75f1-78ac-41e1-acfe-e4d8490c618c\", \"previous_sha256\": \"993a8dea768e6dfa0c9e23c3b92e13bfe53626fbf3e273da2efd949122d4f7c1\", \"record_sha256\": \"7d8bbbc76c7f9d8e881f37228c12ce045d6f57fcc7c429da2ba4faa1947ea7f3\", \"timestamp_utc\": \"2026-12-12T14:45:10+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"error\": \"Simulated hold failure\", \"executor\": \"mavsdk\", \"recovery_error_type\": null, \"recovery_status\": \"landing_confirmed\"}, \"event\": \"mission_failed\", \"mission_id\": \"409f75f1-78ac-41e1-acfe-e4d8490c618c\", \"previous_sha256\": \"841574f95fb0434c011daa5c23e97ca5651b1469d1ee5fa7aa3ef80a0c5a129a\", \"record_sha256\": \"790299c6c01b3bc06bb0972932ca2daa0b61e62f7aee553b021d94fda48225e3\", \"timestamp_utc\": \"2026-12-12T14:45:17+00:00\"}\n"],"head":"7963d439c5c04e97933e5fd8473dfd0cedcc35b1ab203650f63441fa0cc897ed","checkpoint":7},{"rows":["{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"description\": \"Take off to five meters, hold for ten seconds, and land. Restricted MAVSDK simulation example.\", \"executor\": \"mavsdk\", \"system_address\": \"simulation\"}, \"event\": \"mission_started\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"record_sha256\": \"9c07b713e849a0df78047188aa9f7d4b5d82bc3ac570956e817a16516235f4a6\", \"timestamp_utc\": \"2026-12-12T14:32:00+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"bound\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"frame_id\": \"home_ned_v1\", \"home_sha256\": \"28a16c700a5bfe2a9bd093beb6a408ff461501a80e201dcec71c4b8e5f33d212\", \"live\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"phase\": \"pre_arm\", \"within_tolerance\": true}, \"event\": \"home_check\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"08397a28262629dbd8bfb5834964745da337520a1ff11843d41d43b6a23bdd96\", \"record_sha256\": \"8402941badd15fbd6afb159407a7868740ad2487c67f51c5972ed53d98ccae3c\", \"timestamp_utc\": \"2026-12-12T14:32:01+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action\": {\"altitude_m\": 8.0, \"type\": \"takeoff\"}, \"executor\": \"mavsdk\", \"sequence\": 1}, \"event\": \"action_started\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"f889de85b026e9f48298e77b0aecaa873852315103168d44efd04c2f7d14214d\", \"record_sha256\": \"e71568bd768a94407b84f3f23835fdb5d79d4395048040c066abc5d64cbee77e\", \"timestamp_utc\": \"2026-12-12T14:32:02+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"bound\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"frame_id\": \"home_ned_v1\", \"home_sha256\": \"28a16c700a5bfe2a9bd093beb6a408ff461501a80e201dcec71c4b8e5f33d212\", \"live\": {\"altitude_mm\": 488000, \"latitude_e7\": 473977419, \"longitude_e7\": 85455938, \"source\": \"telemetry\"}, \"phase\": \"post_arm\", \"within_tolerance\": true}, \"event\": \"home_check\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"8d0875a08f0462ee7d30744e9028dd165b68d0d3a88d3e39c255efc5c5adb327\", \"record_sha256\": \"6581e998b9c2edf675cd800af6d0007e669f68d52a7313550356f72c26203af2\", \"timestamp_utc\": \"2026-12-12T14:32:03+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action_type\": \"takeoff\", \"executor\": \"mavsdk\", \"sequence\": 1}, \"event\": \"action_completed\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"277b88266c77d9e640bc728e6b67ab13b3f0907d98e814b119fce11579606f7f\", \"record_sha256\": \"a0dcc7d7251fb5581b59aa73fcd0e29ce2cd315b8fea7a65db22072970682e43\", \"timestamp_utc\": \"2026-12-12T14:32:09+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action\": {\"duration_seconds\": 10, \"type\": \"hold\"}, \"executor\": \"mavsdk\", \"sequence\": 2}, \"event\": \"action_started\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"65f0a536c4ce7dc03fb8cb67b475044f16356ef43a1d8ed82a4aa38c1fddcf0b\", \"record_sha256\": \"37a4715a02376fe38517bd8f02ee60bd77e36466379eb8261053e8d76941aeeb\", \"timestamp_utc\": \"2026-12-12T14:32:10+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action_type\": \"hold\", \"executor\": \"mavsdk\", \"sequence\": 2}, \"event\": \"action_completed\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"557e60234edc622d27e7e789060cf8b27e7aea08b50b253beaf6744529753ebd\", \"record_sha256\": \"0165cbb4be91c67839b154c517d0c94c6d085ab66320056298ce7ed2e0bf35fd\", \"timestamp_utc\": \"2026-12-12T14:32:20+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action\": {\"type\": \"land\"}, \"executor\": \"mavsdk\", \"sequence\": 3}, \"event\": \"action_started\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"7ebb780d5baf78a3751b8d5d10f39ba0ad499c530ca4b656710005ec85990fb4\", \"record_sha256\": \"fd761578fa87701594be92ebf10589bec697fdb1fef2ae094a2ff5bb1eb064c5\", \"timestamp_utc\": \"2026-12-12T14:32:21+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"action_type\": \"land\", \"executor\": \"mavsdk\", \"sequence\": 3}, \"event\": \"action_completed\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"131e58ea89c1ad0ce274a4173569796ab792922571870d9a8043c2ffb2fcdd48\", \"record_sha256\": \"517b9c03da2f7a3812cb1a63e57314f5cdbad32049d2a1da6f9e8c2a57d1a356\", \"timestamp_utc\": \"2026-12-12T14:32:29+00:00\"}\n","{\"chain_version\": \"nightjar-audit-v1\", \"details\": {\"executor\": \"mavsdk\"}, \"event\": \"mission_completed\", \"mission_id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\", \"previous_sha256\": \"810f5f2ba77e64d54332c4a211f68acbffdc2d86a8bf1ce5a73b9fd9c73677a9\", \"record_sha256\": \"aeac187ff84ad0fdde047aa2e487825207a54760cfa8574ed118dd2b38763aeb\", \"timestamp_utc\": \"2026-12-12T14:32:30+00:00\"}\n"],"failed":3}]</script><!-- fixture end -->
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const paths = {
+  help: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M9 9a3 3 0 1 1 4.4 2.6Q12 12 12 14M12 17v.1",
+  layers: "m2 8 10-5 10 5-10 5z M2 12l10 5 10-5M2 16l10 5 10-5",
+  down: "m6 9 6 6 6-6",
+  up: "m6 15 6-6 6 6",
+  left: "m15 6-6 6 6 6",
+  right: "m9 6 6 6-6 6",
+  close: "m6 6 12 12M6 18 18 6",
+  check: "m5 12 4 4L19 6",
+  ok: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M7.5 12l3 3 6-6",
+  shield: "M12 2 3 6v5q0 7 9 11 9-4 9-11V6z M8 12l3 3 5-6",
+  alert: "M12 3 1.5 21h21zM12 9v5m0 3v.2",
+  timeline:
+    "M6 7v10M9 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0M9 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0M13 5h8M13 12h6M13 19h8",
+  file: "M5 2h9l5 5v15H5zM14 2v6h5M9 12h6M9 16h4",
+  copy: "M9 9h12v12H9zM15 5V3H3v12h2",
+  home: "m3 11 9-8 9 8M6 10v10h12V10M10 20v-6h4v6",
+  takeoff: "M4 20h16M12 16V3M6 9l6-6 6 6",
+  land: "M4 21h16M12 16V3M6 10l6 6 6-6",
+  hold: "M8 5v14M16 5v14",
+  start: "M6 4v16l14-8z",
+  end: "M5 22V3m0 1q4-3 8 0t8 0v10q-4 3-8 0t-8 0",
+  edit: "m14 5 5 5M4 15 16 3q1-1 2 0l3 3q1 1 0 2L9 20l-6 1z",
+  reset: "M3 10a9 9 0 1 1 2 8M3 4v6h6",
+  lock: "M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3M12 14v3",
+  dash: "M5 12h14",
+};
+function icon(key) {
+  const ns = "http://www.w3.org/2000/svg",
+    svg = document.createElementNS(ns, "svg");
+  const path = document.createElementNS(ns, "path");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  path.setAttribute("d", paths[key]);
+  svg.append(path);
+  return svg;
+}
+document.querySelectorAll("i[data-icon]").forEach((el) => el.replaceWith(icon(el.dataset.icon)));
+function el(tag, cls, ...children) {
+  const node = document.createElement(tag);
+  node.className = cls;
+  node.append(...children);
+  return node;
+}
+const samples = JSON.parse($("samples").textContent);
+let scenario = 0,
+  selected = 2,
+  raw = false,
+  visible = [],
+  records = [],
+  toastTimer;
+const names = ["Cascade 07", "Cascade 07", "Cascade 08", "Cascade 07"];
+function describe(row) {
+  const d = row.details,
+    action = d.action?.type || d.action_type;
+  const label = { takeoff: "Takeoff", land: "Landing", hold: "Hold" }[action];
+  switch (row.event) {
+    case "mission_started":
+      return ["Mission started", "start", "Mission", d.description];
+    case "home_check":
+      return [
+        d.phase === "pre_arm" ? "Home check · pre-arm" : "Home check · post-arm",
+        "home",
+        "Home checks",
+        "The simulated home position was within the configured tolerance.",
+      ];
+    case "mission_completed":
+      return [
+        "Mission completed",
+        "end",
+        "Mission",
+        "The simulator recorded completion after the landing action.",
+      ];
+    case "mission_failed":
+      return [
+        "Mission failed",
+        "alert",
+        "Mission",
+        "The hold failed. The simulator recorded a confirmed landing during recovery.",
+      ];
+    case "mission_rejected":
+      return [
+        "Replay rejected",
+        "shield",
+        "Refusals",
+        "The approval nonce had already been used. The replay was blocked before execution.",
+      ];
+    case "action_started":
+      return [
+        label + " started",
+        action,
+        "Actions",
+        {
+          takeoff:
+            "The recorded request specifies a target altitude of " +
+            d.action.altitude_m +
+            " m above home.",
+          land: "The simulator recorded the start of the landing action.",
+          hold: "The requested hold duration was " + d.action.duration_seconds + " seconds.",
+        }[action],
+      ];
+    case "action_completed":
+      return [
+        label + " completed",
+        action,
+        "Actions",
+        "The executor recorded the end of the " + label.toLowerCase() + " action.",
+      ];
+  }
+}
+function metric(title, value, cls = "", key = "") {
+  return el(
+    "div",
+    "",
+    el("dt", "", title),
+    el("dd", "inline " + cls, ...(key ? [icon(key)] : []), value),
+  );
+}
+function loadSample(n, line) {
+  scenario = n;
+  $("scenario").value = String(n);
+  const sample = samples[n],
+    altered = n === 3;
+  records = sample.rows.map((r) => JSON.parse(r));
+  selected = line ?? [2, 0, records.length - 1, 2][n];
+  $("type").textContent = n === 1 ? "Rejection ledger" : "Mission log" + (altered ? " · Edited" : "");
+  $("mission").textContent = names[n];
+  const cls = ["good", "warn", "bad", "bad"][n];
+  $("outcome").className = "pill " + cls;
+  $("outcome").replaceChildren(
+    icon(n === 0 ? "check" : "alert"),
+    ["Completed", "Replay denied", "Failed", "Unreliable"][n],
+  );
+  $("metrics").replaceChildren(
+    metric(
+      "Chain integrity",
+      altered ? "Break at line 3" : "Consistent",
+      altered ? "bad" : "good",
+      altered ? "alert" : "shield",
+    ),
+    metric(
+      "Checkpoint",
+      altered ? "Not reached" : sample.checkpoint ? "Matched" : "None supplied",
+      altered || !sample.checkpoint ? "warn" : "good",
+      sample.checkpoint ? "lock" : "dash",
+    ),
+    metric("Records", String(records.length)),
+    metric("Duration", ["30 s", "—", "17 s", "30 s"][n]),
+  );
+  $("alert").hidden = !altered;
+  $("edit").hidden = n === 1 || n === 2;
+  $("edit").replaceChildren(icon(altered ? "reset" : "edit"), altered ? "View original" : "Show edit");
+  $("edit").setAttribute(
+    "aria-label",
+    altered ? "Show original Cascade 07" : "Show edited Cascade 07 sample",
+  );
+  $("filter").replaceChildren(
+    ...["All events", ...new Set(records.map((r) => describe(r)[2]))].map((v) => new Option(v, v)),
+  );
+  $("filter").disabled = records.length === 1;
+  refresh();
+}
+function refresh() {
+  visible = records
+    .map((_, i) => i)
+    .filter((i) => $("filter").value === "All events" || describe(records[i])[2] === $("filter").value);
+  if (!visible.includes(selected)) selected = visible[0];
+  $("count").textContent = String(visible.length);
+  $("rows").replaceChildren(
+    ...visible.map((i) => {
+      const r = records[i],
+        [name, key] = describe(r);
+      const state = integrity(i);
+      const btn = el(
+        "button",
+        "row" + (state[0] === "bad" ? " broken" : ""),
+        el("span", "node", icon(key)),
+        el("time", "", r.timestamp_utc.slice(11, 19)),
+        el("strong", "", name),
+        icon(state[1]),
+      );
+      btn.lastChild.classList.add(state[0]);
+      btn.setAttribute("aria-label", "Line " + (i + 1) + ", " + name + ", " + state[2]);
+      btn.onclick = () => choose(i, true);
+      return btn;
+    }),
+  );
+  choose(selected);
+}
+// Display fixture results only. The offline Python verifier checks the stored bytes.
+function integrity(i) {
+  const failure = samples[scenario].failed;
+  if (i + 1 === failure) return ["bad", "alert", "Hash mismatch"];
+  if (failure && i + 1 > failure) return ["muted", "dash", "Unchecked"];
+  return ["good", "ok", "Consistent"];
+}
+function choose(i, jump = false) {
+  selected = i;
+  [...$("rows").children].forEach((b, k) => b.setAttribute("aria-pressed", String(visible[k] === i)));
+  $("prev").disabled = i === visible[0];
+  $("next").disabled = i === visible.at(-1);
+  $("line").textContent =
+    "Line " + String(i + 1).padStart(2, "0") + " / " + String(records.length).padStart(2, "0");
+  renderDetail();
+  if (jump && matchMedia("(max-width:800px)").matches) focusSection("detail");
+}
+function focusSection(id) {
+  $(id).focus({ preventScroll: true });
+  $(id).scrollIntoView({ block: "start" });
+}
+function copyButton(text, label) {
+  const b = el("button", "copy", icon("copy"));
+  b.title = b.ariaLabel = "Copy " + label;
+  b.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      $("toast").textContent = "Copied " + label;
+    } catch {
+      window.prompt("Copy " + label, text);
+      return;
+    }
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => ($("toast").textContent = ""), 1800);
+  };
+  return b;
+}
+function hashItem(label, value) {
+  return el("div", "", el("div", "head", label, copyButton(value, label)), el("code", "", value));
+}
+// Tokenize the formatted sample. Never interpret record strings as markup.
+function prettyRecord(record) {
+  const pre = el("pre", "");
+  const text = JSON.stringify(record, null, 2);
+  const tokens = /"(?:[^"\\]|\\.)*"|[-+0-9.eE]+|true|false|null/g;
+  let cursor = 0;
+  for (const match of text.matchAll(tokens)) {
+    const value = match[0];
+    const end = match.index + value.length;
+    const cls = text[end] === ":" ? "key" : value.startsWith('"') ? "string" : "number";
+    pre.append(text.slice(cursor, match.index), el("span", cls, value));
+    cursor = end;
+  }
+  pre.append(text.slice(cursor));
+  return pre;
+}
+function renderDetail() {
+  const r = records[selected],
+    d = r.details,
+    [name, , , description] = describe(r),
+    [color, key, status] = integrity(selected);
+  const content = $("content");
+  $("summary").setAttribute("aria-pressed", String(!raw));
+  $("json").setAttribute("aria-pressed", String(raw));
+  const title = el("div", "head", el("h3", "", name), el("span", "inline " + color, icon(key), status));
+  content.replaceChildren(title);
+  if (raw) {
+    content.append(
+      el(
+        "div",
+        "head note",
+        "Formatted JSON",
+        copyButton(samples[scenario].rows[selected], "original JSON line"),
+      ),
+      prettyRecord(r),
+    );
+    return;
+  }
+  const fields = el("dl", "fields");
+  function field(k, v, cls = "") {
+    fields.append(el("div", "", el("dt", "", k), el("dd", cls, v)));
+  }
+  field("Timestamp", r.timestamp_utc.slice(0, 19).replace("T", " ") + " UTC", "mono");
+  field("Event", r.event, "mono");
+  if (d.executor) field("Executor", d.executor === "mavsdk" ? "MAVSDK simulation" : d.executor);
+  if (d.action?.altitude_m)
+    field("Requested altitude", d.action.altitude_m + " m", scenario === 3 ? "bad" : "");
+  if (d.action?.duration_seconds) field("Hold duration", d.action.duration_seconds + " s");
+  if (d.reason_code) {
+    field("Reason", d.reason_code, "mono");
+    field("Exit code", String(d.exit_code));
+  }
+  if (d.recovery_status) field("Recovery", "Landing confirmed", "good");
+  if (d.phase) field("Phase", d.phase, "mono");
+  if (d.sequence) field("Action sequence", String(d.sequence));
+  content.append(
+    el("p", "", description),
+    fields,
+    el(
+      "div",
+      "hash",
+      hashItem("Record SHA-256", r.record_sha256),
+      hashItem("Previous line SHA-256", r.previous_sha256),
+    ),
+  );
+  const s = samples[scenario],
+    extra = el("details", "", el("summary", "", "Mission ID and chain head"));
+  extra.append(el("div", "hash", hashItem("Mission ID", r.mission_id)));
+  if (s.head) extra.lastChild.append(hashItem("Chain head", s.head));
+  extra.append(
+    el(
+      "p",
+      "",
+      s.checkpoint
+        ? "The sample checkpoint matches the head at line " + s.checkpoint + "."
+        : s.failed
+          ? "Verification stopped at line 3. No verified head is available."
+          : "Without a separate checkpoint, a rewrite or truncation can go undetected.",
+    ),
+  );
+  content.append(extra);
+}
+$("scenario").onchange = (e) => loadSample(Number(e.target.value));
+$("edit").onclick = () => loadSample(scenario === 3 ? 0 : 3, 2);
+$("jump").onclick = () => {
+  $("filter").selectedIndex = 0;
+  refresh();
+  choose(2, true);
+  if (!matchMedia("(max-width:800px)").matches) focusSection("detail");
+};
+$("filter").onchange = refresh;
+$("prev").onclick = () => choose(visible[visible.indexOf(selected) - 1]);
+$("next").onclick = () => choose(visible[visible.indexOf(selected) + 1]);
+$("summary").onclick = () => {
+  raw = false;
+  renderDetail();
+};
+$("json").onclick = () => {
+  raw = true;
+  renderDetail();
+};
+$("back").onclick = () => {
+  $("rows").querySelector("[aria-pressed=true]").focus();
+};
+$("help").onclick = () => $("guide").showModal();
+$("close").onclick = () => $("guide").close();
+loadSample(0);
+document.documentElement.classList.add("ready");
+// Decorative wireframe landscape. No position or telemetry is plotted.
+const canvas = $("terrain");
+function terrain() {
+  const w = canvas.clientWidth,
+    h = canvas.clientHeight,
+    ratio = Math.min(devicePixelRatio, 2);
+  canvas.width = w * ratio;
+  canvas.height = h * ratio;
+  const c = canvas.getContext("2d");
+  c.scale((ratio * w) / 540, (ratio * h) / 192);
+  const line = (a, b, col) => {
+    c.strokeStyle = col;
+    c.beginPath();
+    c.moveTo(...a);
+    c.lineTo(...b);
+    c.stroke();
+  };
+  for (let x = 0; x < 555; x += 28)
+    for (let y = 13; y < 200; y += 28) {
+      line([x - 2, y], [x + 2, y], "#6bb5c74a");
+      line([x, y - 2], [x, y + 2], "#6bb5c74a");
+    }
+  const bell = (v, s) => Math.exp((-v * v) / s / s);
+  let last = [];
+  for (let z = 0; z <= 62; z++) {
+    const pts = [];
+    for (let i = -4; i < 93; i++) {
+      const x = i * 6.6 + (i - 48) * z * 0.026;
+      const crest =
+        bell(x - 326 - 18 * Math.sin(z * 0.16), 77) * bell(z - 18, 13) * 106 +
+        bell(x - 536, 92) * bell(z - 25, 18) * 88 +
+        bell(x - 143, 67) * bell(z - 28, 12) * 58 +
+        bell(x - 420, 128) * bell(z - 47, 11) * 48;
+      const y =
+        89 +
+        z * 2.3 -
+        crest +
+        (4 + crest * 0.09) *
+          (Math.sin(x * 0.039 + z * 0.19) +
+            0.44 * Math.cos(x * 0.096 - z * 0.31) +
+            0.27 * Math.sin(x * 0.183 + z * 0.29));
+      pts.push([x, y]);
+    }
+    c.beginPath();
+    c.moveTo(-100, 300);
+    for (const p of pts) c.lineTo(...p);
+    c.lineTo(700, 300);
+    c.fillStyle = "#0c222c";
+    c.fill();
+    c.lineWidth = 0.82;
+    c.strokeStyle =
+      "rgba(82,233,196," + (0.15 + 0.53 * bell(z - 19, 14) + 0.23 * bell(z - 47, 12)) + ")";
+    c.stroke();
+    if (last.length) pts.forEach((p, i) => line(last[i], p, "#56e9d14a"));
+    last = pts;
+  }
+  const fade = c.createLinearGradient(0, 0, 540, 0);
+  fade.addColorStop(0, "#0e212cff");
+  fade.addColorStop(0.3, "#0e212c4d");
+  fade.addColorStop(0.7, "#0e212c00");
+  c.fillStyle = fade;
+  c.fillRect(0, 0, 540, 192);
+  c.globalCompositeOperation = "destination-in";
+  const mask = c.createLinearGradient(0, 0, 115, 0);
+  mask.addColorStop(0, "transparent");
+  mask.addColorStop(1, "black");
+  c.fillStyle = mask;
+  c.fillRect(0, 0, 540, 192);
+}
+terrain();
+window.addEventListener("resize", terrain);
+</script>
+</body>
+</html>
