@@ -398,11 +398,15 @@ control file to bypass a mismatch.
 
 ### Interruption and restore boundaries
 
-Keep the launcher disabled and workers drained before any change. Registry
-preflight runs under the administrator lock and SQLite write transaction.
-If it fails before publication, the old control state can still be enabled.
-Treat an error as an unconfirmed change. Check the administrator record and
-keep the launcher disabled until reconciled.
+Keep the launcher disabled and workers drained before any change. Under
+the administrator lock, verify the control file and expected pin first.
+For revocation, publish the stop and intent **before opening SQLite**.
+A busy database leaves a pending revocation that can be reconciled once
+the writer exits. A history mismatch keeps the registry stopped and requires
+investigation. Planned rotation checks history and key uniqueness inside
+SQLite before publishing intent, so a rejected replacement can leave the
+old key enabled. Failure before control publication cannot confirm a stop.
+Keep the launcher disabled until the outcome is established.
 
 The first durable control replacement publishes stopped state and the intent
 together. Until SQLite commits, `control.json` is the **only durable record**

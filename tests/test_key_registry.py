@@ -316,3 +316,57 @@ def test_invalid_point_refused_at_enrollment_and_history_read(empty):
         db.commit()
     with pytest.raises(RegistryError, match="Ed25519"):
         empty.inspect()
+
+
+def test_revoke_stops_before_sqlite_write_lock(registry):
+    reg, _, old = registry
+    with closing(sqlite3.connect(reg.database)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        with pytest.raises(RegistryError) as error:
+            reg.revoke(old, operator="incident")
+        assert isinstance(error.value.__cause__, sqlite3.OperationalError)
+        assert keys._read(writer) == old
+        assert not reg._load().enabled
+        pending = reg.pending()
+        assert pending is not None and pending.key_id is None
+        with pytest.raises(RegistryError, match="Cannot enable"):
+            reg.enable(old)
+    reopened = OfflineRegistry(reg.control.parent, reg.database)
+    reopened.reconcile(pending)
+    assert reopened.inspect() == pending
+    with pytest.raises(RegistryError):
+        reopened.enable(old)
+
+
+def test_revoke_quarantines_mismatched_history(registry):
+    reg, _, old = registry
+    with closing(sqlite3.connect(reg.database)) as db:
+        db.execute("UPDATE key_changes SET operator='changed'")
+        db.commit()
+    with pytest.raises(RegistryError, match="pin mismatch"):
+        reg.revoke(old, operator="incident")
+    pending = reg.pending()
+    assert pending is not None and pending.key_id is None
+    with pytest.raises(RegistryError, match="pin mismatch"):
+        reg.reconcile(pending)
+    assert not reg._load().enabled and reg.pending() == pending
+
+
+def test_rotation_keeps_preflight_before_intent(registry):
+    reg, key, old = registry
+    with pytest.raises(RegistryError, match="previously"):
+        rotate(reg, old, key)
+    assert reg.pending() is None
+    assert reg.inspect(require_enabled=True) == old
+
+
+def test_unavailable_state_path_cannot_block_revocation(registry):
+    reg, _, old = registry
+    directory = reg.database.parent
+    directory.rename(directory.with_name("detached"))
+    directory.symlink_to(directory.with_name("detached"), target_is_directory=True)
+    reopened = OfflineRegistry(reg.control.parent, reg.database)
+    with pytest.raises(RegistryError, match="missing or unsafe"):
+        reopened.revoke(old, operator="incident")
+    assert reopened.pending().key_id is None
+    assert not reopened._load().enabled

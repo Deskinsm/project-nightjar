@@ -131,7 +131,7 @@ def _configure(db: sqlite3.Connection, provision: bool) -> None:
 
 @contextmanager
 def _transaction(path: Path, *, provision: bool = False) -> Iterator[sqlite3.Connection]:
-    if not path.is_file() or path.is_symlink() or path.stat().st_nlink != 1:
+    if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
         raise RegistryError("Registry missing or unsafe")
     options = {}
     if hasattr(sqlite3, "LEGACY_TRANSACTION_CONTROL"):
@@ -225,7 +225,7 @@ class OfflineRegistry:
             not admin_dir.is_absolute()
             or not database.is_absolute()
             or admin_dir.resolve() != admin_dir
-            or database.resolve() != database
+            or ".." in database.parts
         ):
             raise RegistryError("Use absolute, canonical paths")
         if database.is_relative_to(admin_dir) or admin_dir.is_relative_to(database.parent):
@@ -235,10 +235,7 @@ class OfflineRegistry:
 
     @contextmanager
     def _locked(self):
-        if (
-            self.control.parent.resolve() != self.control.parent
-            or self.database.parent.resolve() != self.database.parent
-        ):
+        if self.control.parent.resolve() != self.control.parent:
             raise RegistryError("Registry path changed")
         _private(self.control.parent, directory=True)
         # Directory ownership alone is insufficient if a different account
@@ -282,6 +279,8 @@ class OfflineRegistry:
         with self._locked():
             if self.control.exists() or self.control.is_symlink():
                 raise RegistryError("Already provisioned")
+            if self.database.resolve() != self.database:
+                raise RegistryError("Registry path changed")
             _private(self.database.parent, directory=True)
             for suffix in ("-wal", "-shm", "-journal"):
                 if os.path.lexists(str(self.database) + suffix):
@@ -315,7 +314,12 @@ class OfflineRegistry:
     def revoke(self, expected: Pin, *, operator: str) -> Pin:
         if not expected.key_id:
             raise RegistryError("No active key")
-        return self._change(expected, None, operator)
+        try:
+            return self._change(expected, None, operator)
+        except sqlite3.Error as exc:
+            raise RegistryError(
+                "Revocation unconfirmed. Inspect pending state before recovery."
+            ) from exc
 
     def _change(self, expected: Pin, raw: bytes | None, operator: str) -> Pin:
         row = _event(expected, raw, operator)
@@ -330,22 +334,21 @@ class OfflineRegistry:
                 changed_utc=row[-1],
                 public_hex=raw.hex() if raw else None,
             )
+            stopped = state.model_copy(update={"enabled": False, "pending": intent})
+            # Emergency revocation must survive even an unavailable database.
+            if raw is None:
+                _publish(self.control, stopped)
             with _transaction(self.database) as db:
                 if _read(db) != expected:
                     raise RegistryError("Independent pin mismatch")
-                if (
-                    raw
-                    and db.execute(
+                if raw is not None:
+                    # A planned replacement needs a unique new key before
+                    # publishing an irreversible roll-forward intent.
+                    if db.execute(
                         "SELECT 1 FROM key_changes WHERE new_id=?", (intended.key_id,)
-                    ).fetchone()
-                ):
-                    raise RegistryError("Key previously enrolled")
-                # The first durable control write must distinguish a change
-                # from a plain stop. Keep the same transaction through insert
-                # so a second writer cannot invalidate the preflight checks.
-                _publish(
-                    self.control, state.model_copy(update={"enabled": False, "pending": intent})
-                )
+                    ).fetchone():
+                        raise RegistryError("Key previously enrolled")
+                    _publish(self.control, stopped)
                 _insert(db, row, intended)
             self._verify(intended)
             _publish(

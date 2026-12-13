@@ -209,6 +209,21 @@ Signed approval payloads contain:
 
 The executor requires only the public verification key. The private signing key can remain outside the executor trust domain.
 
+### Ed25519 validation dependency
+
+We chose PyNaCl's [libsodium point validator](https://doc.libsodium.org/advanced/point-arithmetic)
+over a local blocklist. A list of small-order encodings only covers known
+encodings. We also require curve membership, canonical encoding and main
+subgroup membership so all callers use the same key acceptance rule.
+This adds a native runtime dependency. Use the full libsodium build bundled
+with PyNaCl 1.6.2 or later. Unpatched system libraries may accept mixed-order
+points. Review the native dependency when updating the package.
+
+Load the validator on use. Missing or minimal bindings cause key checks to
+fail closed without a weaker fallback. Commands that do not check keys can
+still load. If valid keys are unexpectedly rejected, check the installed
+bindings before replacing any key.
+
 ### Executor Binding
 
 An approval authorizes one named executor.
