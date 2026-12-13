@@ -6,6 +6,7 @@ import base64
 import getpass
 import json
 import os
+import re
 import stat
 import sys
 import time
@@ -80,7 +81,34 @@ def _unlock(pem: bytes, expected: str) -> Ed25519PrivateKey:
     return key
 
 
-def _review(mission: Mission, limits: PolicyLimits, decision: PolicyDecision, p: PayloadV2) -> str:
+def _capture_summary(value: str, now: datetime) -> str:
+    """Display metadata only. Never echo a raw snapshot field to the terminal."""
+    unavailable = "unknown (missing timezone or invalid timestamp)"
+    if not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+        r"(?:[.][0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])",
+        value,
+    ):
+        return unavailable
+    try:
+        captured = datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return unavailable
+    age = now - captured
+    if age.days < 0:
+        label = "WARNING: future timestamp"
+    else:
+        label = f"age at review {age.days}d {age.seconds // 3600}h {age.seconds // 60 % 60}m {age.seconds % 60}s"
+    return f"{captured.isoformat()}  |  {label}"
+
+
+def _review(
+    mission: Mission,
+    limits: PolicyLimits,
+    decision: PolicyDecision,
+    p: PayloadV2,
+    home: HomeSnapshot,
+) -> str:
     ttl = p.expires_at_unix - p.issued_at_unix
     lines = [
         "NIGHTJAR  |  OFFLINE SIMULATION REVIEW  |  NO DISPATCH",
@@ -106,6 +134,8 @@ def _review(mission: Mission, limits: PolicyLimits, decision: PolicyDecision, p:
             f"Limits        altitude {limits.max_altitude_m} m, radius {limits.max_distance_from_home_m} m, each hold {limits.max_hold_seconds} s",
             f"Home bounds   horizontal {limits.home_horizontal_tolerance_m} m, vertical {limits.home_vertical_tolerance_m} m",
             f"Home frame    {p.frame_id} (telemetry snapshot, no live check)",
+            "Snapshot time (unsigned, unverified)",
+            _capture_summary(home.captured_at, datetime.now(timezone.utc)),
             f"Home          lat {p.home_latitude_e7 / 1e7:.7f} deg, lon {p.home_longitude_e7 / 1e7:.7f} deg, altitude {p.home_altitude_mm / 1000:.3f} m",
             "",
             f"Mission SHA256  {p.mission_sha256}",
@@ -180,7 +210,7 @@ def _issue(args: Namespace, stack: ExitStack) -> None:
         key = _unlock(pem, draft.key_id)
     except (TypeError, ValueError, IndexError, getpass.GetPassWarning) as exc:
         raise Refusal("Cannot unlock or verify the expected signing key.") from exc
-    if not _confirm(_review(mission, limits, decision, draft)):
+    if not _confirm(_review(mission, limits, decision, draft, home)):
         raise Refusal("Review cancelled.")
     for path, before in [
         (args.mission, mission_stat),
@@ -228,7 +258,7 @@ def run_approve(args: Namespace) -> int:
     if os.name != "posix" or not sys.stdin.isatty():
         print("Approval requires a private POSIX terminal.", file=sys.stderr)
         return 2
-    minimum = MAVSDK_RESERVE_SECONDS + 1 if args.executor == "mavsdk" else 1
+    minimum = MAVSDK_RESERVE_SECONDS + 20 if args.executor == "mavsdk" else 1
     if not minimum <= args.ttl_seconds <= 300:
         print(f"Lifetime must be {minimum} to 300 seconds.", file=sys.stderr)
         return 2

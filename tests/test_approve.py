@@ -2,6 +2,7 @@ import json
 import os
 import stat
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -106,6 +107,8 @@ def test_review_to_one_reservation(review, monkeypatch, capsys):
         pin.key_id,
         str(pin.installation_id),
         "home_ned_v1",
+        "Snapshot time (unsigned, unverified)",
+        "age at review",
         "takeoff",
         "altitude_m=5.0",
         "10 / 120 s",
@@ -118,6 +121,7 @@ def test_review_to_one_reservation(review, monkeypatch, capsys):
     assert "Reserve before" in out and "Expires at" in out
     assert not err and PASSWORD not in out + screen
     data = review.read_bytes()
+    assert b"captured_at" not in data
 
     def reserve():
         return reserve_approval(
@@ -135,7 +139,7 @@ def test_review_to_one_reservation(review, monkeypatch, capsys):
         reserve()
 
 
-@pytest.mark.parametrize("ttl", [0, 99, 100, 301])
+@pytest.mark.parametrize("ttl", [0, 99, 100, 101, 119, 301])
 def test_ttl_before_unlock(review, monkeypatch, ttl):
     sys.argv.extend(["--ttl-seconds", str(ttl)])
     monkeypatch.setattr(approve, "_unlock", lambda *a: pytest.fail("unlocked"))
@@ -287,3 +291,25 @@ def test_non_posix_refusal(monkeypatch, capsys):
         result = approve.run_approve(approve.Namespace())
     assert result == 2
     assert "POSIX" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("timestamp", ["2026-12-10T08:15:10-08:00", "2026-12-10T16:15:10Z"])
+def test_snapshot_age(timestamp):
+    now = datetime(2026, 12, 13, 17, 17, 13, tzinfo=timezone.utc)
+    assert (
+        approve._capture_summary(timestamp, now)
+        == "2026-12-10T16:15:10+00:00  |  age at review 3d 1h 2m 3s"
+    )
+
+
+@pytest.mark.parametrize(
+    "timestamp",
+    ["2026-12-13T10:00:00", "2026-02-30T00:00:00Z", "2026-12-10T00:00:00Z\n\x1b[2JAPPROVE\u202e"],
+)
+def test_untrusted_snapshot_time(timestamp):
+    assert approve._capture_summary(timestamp, datetime.now(timezone.utc)).startswith("unknown (")
+
+
+def test_future_snapshot():
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    assert "future timestamp" in approve._capture_summary("2026-12-13T00:00:00.001Z", now)

@@ -191,8 +191,8 @@ Choose expiry through dispatch. For MAVSDK simulation, require **more than
 100 seconds** until signed expiry at the final check before insertion. Use
 unrounded UTC and reject equality without spending the nonce. Dry-run has no
 connection phase and requires only an unexpired approval. The signing tool
-must refuse MAVSDK lifetimes of 100 seconds or less. With the proposed
-120-second default the reviewer has less than 20 seconds after signing to
+requires at least 120 seconds for MAVSDK. With the 120-second default the
+reviewer has less than 20 seconds after signing to
 reach reservation. Show this constraint before confirmation.
 
 The 100 seconds are a proposed enforced cap, not a measured worst case.
@@ -322,7 +322,7 @@ adapter. Keep normal runtime behavior unchanged until Phase 4 passes.
 | 3 | Private file exists, unsafe permissions, wrong passphrase or cancelled review | No overwrite, approval or secret disclosure |
 | 3 | Supply escape sequences, bidi marks, line breaks and a fake approval in description | Inert single-line text, separate confirmation, unchanged signed bytes |
 | 3 | Export with unapproved encryption parameters | No private file published |
-| 3 | Request a MAVSDK lifetime at or below the dispatch cap | No approval issued |
+| 3 | Request a MAVSDK lifetime below 120 seconds | No approval issued |
 | 4 | Stop after nonce consumption during connection | No arm or takeoff, nonce remains spent |
 | 4 | Revoke after arm before takeoff | No takeoff, protected recovery runs even if SQLite is unavailable |
 | 4 | Race stop against each command handoff in both orders | No handoff after stop wins, no cancellation of recovery |
@@ -530,7 +530,11 @@ nightjar approve missions/mavsdk_simulation_mission.json \
 1. Supply a mission with a stable mission ID and a home snapshot with explicit
    telemetry source. Both must be regular UTF-8 JSON files up to 64 KiB with
    unique field names. The source label alone cannot prove provenance or
-   freshness. The offline tool cannot check live home.
+   freshness. The offline tool cannot check live home. The review displays
+   the reported capture time in UTC and its age against the reviewer's clock.
+   Future times trigger a warning. Invalid or timezone-free times display as
+   unknown. This advisory metadata is unsigned and does not affect the v2
+   home hash. Cancel and obtain a fresh snapshot if uncertain.
 2. Enter the passphrase on a private terminal. The command checks the
    encryption profile before decryption and compares the resulting fingerprint
    to the expected value. A matching key might already be retired. Only the
@@ -548,7 +552,7 @@ nightjar approve missions/mavsdk_simulation_mission.json \
    uncertain output and account for its lifetime before issuing another.
 
 The default is 120 seconds. Use `--ttl-seconds` for 1–300 seconds with
-`dry-run`, or 101–300 with `mavsdk`. The latter only supports takeoff,
+`dry-run`, or 120–300 with `mavsdk`. The latter only supports takeoff,
 hold and land. At the default, **less than 20 seconds** are available to
 reserve a MAVSDK simulation approval. The command reports both UTC deadlines.
 Phase 4 must enforce dispatch timing and replace the old authorization path.

@@ -70,7 +70,12 @@ def build_parser() -> argparse.ArgumentParser:
     approve.add_argument(
         "--private-key", type=Path, required=True, help="Absolute keygen PEM path."
     )
-    approve.add_argument("--ttl-seconds", type=int, default=120, help="Default 120, maximum 300.")
+    approve.add_argument(
+        "--ttl-seconds",
+        type=int,
+        default=120,
+        help="Default 120. MAVSDK 120-300 seconds, dry-run 1-300 seconds.",
+    )
     approve.add_argument(
         "--output",
         type=Path,
