@@ -787,24 +787,159 @@ dialog p {
   }
 }
 /* File previews may strip scripts without honoring noscript. */
-html:not(.ready) :is(#interactive, #help, #guide), .ready #preview { display: none }
-#preview .row { align-items: center }
-#preview .row[aria-current] { background: #113235; color: var(--mint); border-color: #287568 }
-#preview .row .node { font: 12px var(--mono) }
-#preview .events { padding: 8px }
-#preview .caption { font-size: 13px; line-height: 1.6; margin: 12px 0 0; color: #b7c6d6 }
-#preview .bar { min-height: 56px }
-#preview h3 { margin-top: 7px }
-#preview .tag { font-size: 11px }
-#preview .grid { grid-template-columns: .9fr 1.1fr }
-pre { font-size: 13px; color: #b7c6d6; margin: 10px 0 0; border: 1px solid var(--line); tab-size: 2 }
-pre .key { color: #9bceff }
-pre .string { color: #85e6cb }
-pre .number { color: #ffd18b }
-@media(max-width:800px) {
-  #preview .grid { grid-template-columns: 1fr }
-  #preview .events-panel { order: 2 }
-  pre { padding: 10px }
+html:not(.ready) :is(#interactive, #help, #guide),
+.ready #preview {
+  display: none;
+}
+#preview .row {
+  align-items: center;
+}
+#preview .row[aria-current] {
+  background: #113235;
+  color: var(--mint);
+  border-color: #287568;
+}
+#preview .row .node {
+  font: 12px var(--mono);
+}
+#preview .events {
+  padding: 8px;
+}
+#preview .caption {
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 12px 0 0;
+  color: #b7c6d6;
+}
+#preview .bar {
+  min-height: 56px;
+}
+#preview h3 {
+  margin-top: 7px;
+}
+#preview .tag {
+  font-size: 11px;
+}
+#preview .grid {
+  grid-template-columns: 0.9fr 1.1fr;
+}
+pre {
+  font-size: 13px;
+  color: #b7c6d6;
+  margin: 10px 0 0;
+  border: 1px solid var(--line);
+  tab-size: 2;
+}
+pre .key {
+  color: #9bceff;
+}
+pre .string {
+  color: #85e6cb;
+}
+pre .number {
+  color: #ffd18b;
+}
+@media (max-width: 800px) {
+  #preview .grid {
+    grid-template-columns: 1fr;
+  }
+  #preview .events-panel {
+    order: 2;
+  }
+  pre {
+    padding: 10px;
+  }
+}
+#openLog {
+  background: var(--mint);
+  color: #092620;
+  font-weight: 600;
+  border: 0;
+  min-height: 42px;
+}
+#openLog:hover {
+  background: #96f7dc;
+}
+#mission,
+.row strong,
+#content,
+.fields dd {
+  overflow-wrap: anywhere;
+  min-width: 0;
+  unicode-bidi: isolate;
+}
+#mission {
+  max-width: 100%;
+  font-size: clamp(18px, 3vw, 26px);
+}
+#problem {
+  margin: 0 0 16px;
+  color: var(--bad);
+  padding: 12px;
+  border: 1px solid #854042;
+  border-radius: 8px;
+  background: #301e25;
+}
+#refine {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding: 14px 14px 6px;
+}
+#refine label {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+#refine select {
+  appearance: auto;
+  min-width: 0;
+  margin-top: 5px;
+  padding: 9px 5px;
+  font-size: 13px;
+}
+#pager {
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+}
+#rows {
+  max-height: 620px;
+  overflow: auto;
+}
+#rows .row strong small {
+  display: block;
+  color: var(--muted);
+  font: 11px/1.6 var(--mono);
+}
+#timeline .bar {
+  flex-wrap: wrap;
+}
+#content .head {
+  flex-wrap: wrap;
+}
+#content pre {
+  max-height: 65vh;
+  overflow: auto;
+}
+@media (max-width: 800px) {
+  .title .tools {
+    flex-wrap: wrap;
+  }
+  .title .tools #openLog {
+    justify-content: center;
+    flex: 1 0 100%;
+  }
+  .title .tools:has(#leave:not([hidden])) #openLog {
+    flex-basis: auto;
+  }
+  #rows {
+    max-height: 58vh;
+  }
+}
+@media (max-width: 460px) {
+  #refine {
+    grid-template-columns: 1fr;
+  }
 }
 </style>
 </head>
@@ -859,13 +994,17 @@ pre .number { color: #ffd18b }
 </div></section></div></section><!-- preview end -->
 <div id="interactive">
 <div class="head title">
-<div><h1>Evidence inspector</h1><p>Explore synthetic audit logs and precomputed integrity checks.</p></div>
+<div><h1>Evidence inspector</h1><p id="intro">Explore synthetic audit logs and precomputed integrity checks.</p></div>
 <div class="tools">
 <div class="picker"><i data-icon="layers"></i><select id="scenario" aria-label="Sample scenario">
 <option value="0">Completed mission</option><option value="1">Replay rejection</option><option value="2">Controlled failure</option><option value="3">Edited record</option>
 </select><i data-icon="down"></i></div>
 <button class="outline" id="edit"></button>
+<button class="outline" id="leave" hidden>Close file</button>
+<input type="file" id="file" accept=".jsonl" hidden>
+<button class="outline" id="openLog"><i data-icon="file"></i>Open JSONL</button>
 </div></div>
+<p role="alert" id="problem" hidden></p>
 <section class="panel hero" aria-label="Sample overview">
 <canvas id="terrain" aria-hidden="true"></canvas>
 <div class="info" aria-live="polite">
@@ -878,7 +1017,13 @@ pre .number { color: #ffd18b }
 <section class="panel" id="timeline" tabindex="-1">
 <div class="head bar"><h2 class="inline"><i data-icon="timeline"></i>Timeline <span class="count" id="count"></span></h2>
 <div class="picker"><select id="filter" aria-label="Filter timeline"></select><i data-icon="down"></i></div></div>
+<div id="refine" hidden>
+<label>Reason<select id="reason"></select></label>
+<label>Mission ID<select id="identity"></select></label>
+</div>
 <div id="rows"></div>
+<div id="pager" class="head" hidden><button id="earlier" class="quiet">Previous</button>
+<span id="range" class="muted"></span><button id="later" class="quiet">Next</button></div>
 </section>
 <section class="panel" id="detail" tabindex="-1">
 <div class="head bar"><h2 class="inline"><i data-icon="file"></i>Record details</h2>
@@ -892,10 +1037,14 @@ pre .number { color: #ffd18b }
 </section>
 </div>
 </div>
-<footer class="head"><span>Simulation only · Built-in samples · Read-only</span><span>No authorization or execution available</span></footer>
+<footer class="head"><span>Simulation only · Local processing · Read-only</span><span>No authorization or execution available</span></footer>
 </main>
 <dialog id="guide" aria-labelledby="guide-title">
 <div class="head"><h2 id="guide-title">Reading the evidence</h2><button class="icon" id="close" aria-label="Close guide"><i data-icon="close"></i></button></div>
+<h3>Open a local log</h3><p>Choose a completed mission log or rejections.jsonl. Files stay in this tab. Up to 8 MiB, 5,000 lines and 1 MiB per line. Close file to return to the samples.</p>
+<p>Imported records are always unverified. A readable file may still contain altered, incomplete or misleading data. The JSON view displays the original record. Copying uses your system clipboard.</p>
+<div id="downloadArea"><p>Try an import by saving the selected fictional sample and reopening it with Open JSONL. Its precomputed status will no longer apply.</p>
+<button id="download" class="outline">Save sample JSONL</button></div>
 <h3>Start with the timeline</h3><p>Pick an event to see its recorded fields and JSON. Switch samples to compare outcomes. The replay is a separate refusal for the same mission ID.</p>
 <h3>Try the edited sample</h3><p>Compare the takeoff altitude on line 3 with the original. One changed value breaks the integrity check. Later records are left unchecked.</p>
 <h3>What the checks mean</h3><p>Nightjar’s Python verifier checked these fictional samples when they were built. This page displays the saved results. It does not verify files in your browser.</p>
@@ -951,6 +1100,108 @@ function el(tag, cls, ...children) {
   node.append(...children);
   return node;
 }
+// Local evidence parser. Structural checks only. No chain or authorization claims.
+const MAX_FILE = 8 * 1024 * 1024,
+  MAX_LINE = 1024 * 1024,
+  MAX_ROWS = 5000;
+class LogError extends Error {}
+function parseLog(bytes) {
+  if (!bytes.length) throw new LogError("The file is empty.");
+  if (bytes.length > MAX_FILE) throw new LogError("File exceeds 8 MiB.");
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  const data = [],
+    lines = [];
+  const object = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+  const matches = (value, pattern) => typeof value === "string" && pattern.test(value);
+  const hex = /^[0-9a-f]{64}$/;
+  const id = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+  let ledger, version, mission;
+  function reject(message) {
+    throw new LogError("Line " + (data.length + 1) + ": " + message);
+  }
+
+  for (let start = 0; start < bytes.length;) {
+    if (data.length >= MAX_ROWS) reject("limit of 5,000 records exceeded.");
+    const end = bytes.indexOf(10, start);
+    if (end < 0) reject("missing final newline. Use a completed log.");
+    if (end - start + 1 > MAX_LINE) reject("record exceeds 1 MiB.");
+    let line, r;
+    try {
+      line = decoder.decode(bytes.subarray(start, end + 1));
+      r = JSON.parse(line);
+    } catch {
+      reject("expected one UTF-8 JSON object.");
+    }
+    start = end + 1;
+    if (!object(r) || !object(r.details)) reject("missing record or details object.");
+
+    // JSON.parse alone silently collapses repeated keys. Scan valid JSON before use.
+    const stack = [];
+    let tokens = 0;
+    for (const token of line.matchAll(/"(?:[^"\\]|\\.)*"|[{}\[\],]|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
+      if (++tokens > 20000) reject("record is too complex.");
+      const t = token[0];
+      if (t === "{" || t === "[") {
+        if (stack.length >= 32) reject("nesting exceeds 32 levels.");
+        stack.push(new Set());
+      } else if (t === "}" || t === "]") stack.pop();
+      else if (t.startsWith('"')) {
+        let i = token.index + t.length;
+        while (i < line.length && /[ \t\r]/.test(line[i])) i++;
+        if (line[i] === ":") {
+          const keys = stack.at(-1),
+            key = JSON.parse(t);
+          if (keys.has(key)) reject("duplicate JSON key.");
+          keys.add(key);
+        }
+      } else if (
+        t !== "," &&
+        (!Number.isFinite(Number(t)) || Math.abs(Number(t)) > Number.MAX_SAFE_INTEGER)
+      ) {
+        reject("number outside supported range.");
+      }
+    }
+
+    if (!matches(r.event, /^[a-z][a-z0-9_]{0,63}$/)) reject("invalid event name.");
+    const stamp = r.timestamp_utc;
+    if (
+      !matches(
+        stamp,
+        /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|\+00:00)$/,
+      ) ||
+      !Number.isFinite(Date.parse(stamp)) ||
+      new Date(stamp).toISOString().slice(0, 19) !== stamp.slice(0, 19)
+    )
+      reject("invalid UTC timestamp.");
+    const refusal = r.event === "mission_rejected";
+    if (!(refusal && r.mission_id === null) && !matches(r.mission_id, id)) reject("invalid mission ID.");
+    if (refusal && !matches(r.details.reason_code, /^[a-z][a-z0-9_]{0,63}$/))
+      reject("missing or invalid reason code.");
+    const chained = ["chain_version", "record_sha256", "previous_sha256"].some((k) =>
+      Object.hasOwn(r, k),
+    );
+    if (
+      chained &&
+      (r.chain_version !== "nightjar-audit-v1" ||
+        !matches(r.record_sha256, hex) ||
+        !matches(r.previous_sha256, hex))
+    )
+      reject("unsupported or incomplete chain fields.");
+    if (!data.length) {
+      ledger = refusal;
+      version = chained;
+      mission = r.mission_id;
+    } else {
+      if (ledger !== refusal || (!ledger && mission !== r.mission_id)) reject("mixed audit streams.");
+      if (version !== chained) reject("mixed legacy and chained records.");
+    }
+    data.push(r);
+    lines.push(line);
+  }
+  return { data, lines, ledger, chained: version };
+}
+// End local evidence parser.
+
 const samples = JSON.parse($("samples").textContent);
 let scenario = 0,
   selected = 2,
@@ -959,7 +1210,205 @@ let scenario = 0,
   records = [],
   toastTimer;
 const names = ["Cascade 07", "Cascade 07", "Cascade 08", "Cascade 07"];
+let local = null,
+  page = 0,
+  generation = 0;
+const pageSize = 50;
+function reasonLabel(s) {
+  return s.replaceAll("_", " ");
+}
+function localDescription(row) {
+  const d = row.details;
+  const action = typeof d.action?.type === "string" ? d.action.type : d.action_type;
+  const type = ["takeoff", "hold", "land", "return_home", "goto"].includes(action) ? action : null;
+  const key = ["takeoff", "land", "hold"].includes(type) ? type : "layers";
+  const label = type ? reasonLabel(type).replace(/^./, (c) => c.toUpperCase()) : "Action";
+  switch (row.event) {
+    case "mission_rejected":
+      return [
+        "Request rejected",
+        "shield",
+        "Refusals",
+        "Recorded reason: " + reasonLabel(d.reason_code) + ".",
+      ];
+    case "mission_started":
+      return ["Mission started", "start", "Mission", "The log records the start of a mission."];
+    case "mission_completed":
+      return ["Mission completed", "end", "Mission", "The log records mission completion."];
+    case "mission_failed":
+      return ["Mission failed", "alert", "Mission", "The log records a mission failure."];
+    case "home_check":
+      return ["Home check", "home", "Home checks", "Home comparison recorded by the executor."];
+    case "action_simulated":
+    case "action_started":
+    case "action_completed":
+      return [label + " " + row.event.slice(7), key, "Actions", "Recorded event: " + row.event + "."];
+    default:
+      return [
+        reasonLabel(row.event),
+        "file",
+        "Other",
+        "Unrecognized event. Inspect the JSON for details.",
+      ];
+  }
+}
+function importMode(enabled) {
+  $("scenario").parentElement.hidden = enabled;
+  $("leave").hidden = !enabled;
+  $("downloadArea").hidden = enabled;
+  $("edit").hidden = enabled;
+  $("alert").hidden = true;
+  $("refine").hidden = !local?.ledger;
+  $("intro").textContent = enabled
+    ? "Local file · Read-only · Integrity has not been checked."
+    : "Explore synthetic audit logs and precomputed integrity checks.";
+  $("problem").hidden = true;
+  $("filter").parentElement.hidden = Boolean(local?.ledger);
+  for (const id of ["reason", "identity"]) $(id).replaceChildren();
+}
+function options(id, all, values) {
+  const distinct = [...new Set(values)].sort();
+  $(id).replaceChildren(
+    new Option(all, ""),
+    ...distinct.map((v) => new Option(v === "unknown" && id === "identity" ? "No mission ID" : v, v)),
+  );
+}
+function showLog(file, log) {
+  local = log;
+  records = log.data;
+  selected = 0;
+  raw = false;
+  importMode(true);
+  $("type").textContent = "Local · " + (log.ledger ? "Rejection ledger" : "Mission log");
+  $("mission").textContent = file.name.replace(/[\u202a-\u202e\u2066-\u2069]/gi, "");
+  $("outcome").className = "pill warn";
+  $("outcome").replaceChildren(icon("alert"), "Unverified");
+  $("metrics").replaceChildren(
+    metric("Chain integrity", "Not checked", "warn", "dash"),
+    metric("Format", log.chained ? "Audit v1" : "Legacy"),
+    metric("Records", String(records.length)),
+    metric(
+      log.ledger ? "Reasons" : "Events",
+      String(new Set(records.map((r) => (log.ledger ? r.details.reason_code : r.event))).size),
+    ),
+  );
+  if (log.ledger) {
+    options(
+      "reason",
+      "All reasons",
+      records.map((r) => r.details.reason_code),
+    );
+    options(
+      "identity",
+      "All mission IDs",
+      records.map((r) => r.mission_id ?? "unknown"),
+    );
+  }
+  populateFilter();
+}
+function localDetail(r) {
+  const d = r.details;
+  const fields = el("dl", "fields");
+  function add(k, v) {
+    if (!["string", "number", "boolean"].includes(typeof v)) return;
+    const text = String(v).replace(/[\u202a-\u202e\u2066-\u2069]/gi, "");
+    fields.append(
+      el(
+        "div",
+        "",
+        el("dt", "", k),
+        el("dd", "mono", text.length > 180 ? text.slice(0, 180) + "…" : text),
+      ),
+    );
+  }
+  add("UTC", r.timestamp_utc);
+  add("Event", r.event);
+  add("Mission ID", r.mission_id ?? "Unavailable");
+  add("Command", d.command);
+  add("Executor", d.executor);
+  add("Reason", d.reason_code);
+  add("Exit code", d.exit_code);
+  add("Message", d.message);
+  add("Description", d.description);
+  add("Action", d.action?.type ?? d.action_type);
+  add("Sequence", d.sequence);
+  add("Altitude (m)", d.action?.altitude_m);
+  add("Duration (s)", d.action?.duration_seconds);
+  add("Phase", d.phase);
+  add("Within tolerance", d.within_tolerance);
+  add("Recovery", d.recovery_status);
+  add("Error", d.error);
+  $("content").append(el("p", "", localDescription(r)[3]), fields);
+  if (local.chained)
+    $("content").append(
+      el(
+        "div",
+        "hash",
+        hashItem("Recorded SHA-256", r.record_sha256),
+        hashItem("Previous line SHA-256", r.previous_sha256),
+      ),
+    );
+  $("content").append(
+    el(
+      "p",
+      "note",
+      "Values are reported by the file. Use nightjar audit verify with a trusted checkpoint to check a chained log.",
+    ),
+  );
+}
+$("download").onclick = () => {
+  if (local) return;
+  const blob = new Blob(samples[scenario].rows, { type: "application/x-ndjson" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "nightjar-sample-" + ["completed", "replay", "failure", "edited"][scenario] + ".jsonl";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+};
+$("openLog").onclick = () => $("file").click();
+$("leave").onclick = () => loadSample(0);
+$("file").onchange = async () => {
+  const file = $("file").files[0];
+  $("file").value = "";
+  if (!file) return;
+  const ticket = ++generation;
+  $("problem").hidden = true;
+  $("openLog").disabled = true;
+  try {
+    if (!/\.jsonl$/i.test(file.name)) throw new LogError("Choose a .jsonl file.");
+    if (file.size > MAX_FILE) throw new LogError("File exceeds 8 MiB.");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (ticket !== generation) return;
+    showLog(file, parseLog(bytes));
+  } catch (error) {
+    if (ticket !== generation) return;
+    $("problem").textContent =
+      "File not loaded. " +
+      (error instanceof LogError ? error.message : "Could not read the selected file.") +
+      " The previous view remains open.";
+    $("problem").hidden = false;
+  } finally {
+    if (ticket === generation) $("openLog").disabled = false;
+  }
+};
+
+$("reason").onchange = $("identity").onchange = () => {
+  selected = -1;
+  refresh();
+};
+$("earlier").onclick = () => {
+  choose(visible[(page - 1) * pageSize]);
+  focusSection("timeline");
+};
+$("later").onclick = () => {
+  choose(visible[(page + 1) * pageSize]);
+  focusSection("timeline");
+};
+
 function describe(row) {
+  if (local) return localDescription(row);
   const d = row.details,
     action = d.action?.type || d.action_type;
   const label = { takeoff: "Takeoff", land: "Landing", hold: "Hold" }[action];
@@ -1026,6 +1475,11 @@ function metric(title, value, cls = "", key = "") {
   );
 }
 function loadSample(n, line) {
+  generation++;
+  $("openLog").disabled = false;
+  local = null;
+  raw = false;
+  importMode(false);
   scenario = n;
   $("scenario").value = String(n);
   const sample = samples[n],
@@ -1063,6 +1517,9 @@ function loadSample(n, line) {
     "aria-label",
     altered ? "Show original Cascade 07" : "Show edited Cascade 07 sample",
   );
+  populateFilter();
+}
+function populateFilter() {
   $("filter").replaceChildren(
     ...["All events", ...new Set(records.map((r) => describe(r)[2]))].map((v) => new Option(v, v)),
   );
@@ -1072,11 +1529,37 @@ function loadSample(n, line) {
 function refresh() {
   visible = records
     .map((_, i) => i)
-    .filter((i) => $("filter").value === "All events" || describe(records[i])[2] === $("filter").value);
-  if (!visible.includes(selected)) selected = visible[0];
+    .filter((i) => {
+      const r = records[i];
+      if (local?.ledger)
+        return (
+          (!$("reason").value || $("reason").value === r.details.reason_code) &&
+          (!$("identity").value || $("identity").value === (r.mission_id ?? "unknown"))
+        );
+      return $("filter").value === "All events" || describe(r)[2] === $("filter").value;
+    });
   $("count").textContent = String(visible.length);
+  $("detail").hidden = !visible.length;
+  $("pager").hidden = visible.length <= pageSize;
+  if (!visible.length) {
+    $("rows").replaceChildren(el("p", "view muted", "No matching records. Change either filter."));
+    $("content").replaceChildren();
+    return;
+  }
+  if (!visible.includes(selected)) selected = visible[0];
+  page = -1;
+  choose(selected);
+}
+function drawPage(number) {
+  page = number;
+  const start = page * pageSize;
+  $("range").textContent =
+    String(start + 1) + "–" + Math.min(start + pageSize, visible.length) + " of " + visible.length;
+  $("earlier").disabled = page === 0;
+  $("later").disabled = start + pageSize >= visible.length;
+  $("rows").scrollTop = 0;
   $("rows").replaceChildren(
-    ...visible.map((i) => {
+    ...visible.slice(start, start + pageSize).map((i) => {
       const r = records[i],
         [name, key] = describe(r);
       const state = integrity(i);
@@ -1088,24 +1571,37 @@ function refresh() {
         el("strong", "", name),
         icon(state[1]),
       );
+      if (local?.ledger) btn.querySelector("strong").append(el("small", "", r.details.reason_code));
       btn.lastChild.classList.add(state[0]);
       btn.setAttribute("aria-label", "Line " + (i + 1) + ", " + name + ", " + state[2]);
       btn.onclick = () => choose(i, true);
       return btn;
     }),
   );
-  choose(selected);
 }
 // Display fixture results only. The offline Python verifier checks the stored bytes.
 function integrity(i) {
+  if (local) return ["warn", "dash", "Unverified"];
   const failure = samples[scenario].failed;
   if (i + 1 === failure) return ["bad", "alert", "Hash mismatch"];
   if (failure && i + 1 > failure) return ["muted", "dash", "Unchecked"];
   return ["good", "ok", "Consistent"];
 }
 function choose(i, jump = false) {
+  if (i === undefined) return;
   selected = i;
-  [...$("rows").children].forEach((b, k) => b.setAttribute("aria-pressed", String(visible[k] === i)));
+  const index = visible.indexOf(i);
+  const target = Math.floor(index / pageSize);
+  if (page !== target) drawPage(target);
+  [...$("rows").children].forEach((b, k) =>
+    b.setAttribute("aria-pressed", String(visible[page * pageSize + k] === i)),
+  );
+  const list = $("rows"),
+    active = list.children[index % pageSize];
+  const rect = active.getBoundingClientRect(),
+    outer = list.getBoundingClientRect();
+  if (rect.bottom > outer.bottom) list.scrollTop += rect.bottom - outer.bottom;
+  if (rect.top < outer.top) list.scrollTop += rect.top - outer.top;
   $("prev").disabled = i === visible[0];
   $("next").disabled = i === visible.at(-1);
   $("line").textContent =
@@ -1136,10 +1632,10 @@ function copyButton(text, label) {
 function hashItem(label, value) {
   return el("div", "", el("div", "head", label, copyButton(value, label)), el("code", "", value));
 }
-// Tokenize the formatted sample. Never interpret record strings as markup.
+// Tokenize validated JSON for display. Never interpret record strings as markup.
 function prettyRecord(record) {
   const pre = el("pre", "");
-  const text = JSON.stringify(record, null, 2);
+  const text = typeof record === "string" ? record : JSON.stringify(record, null, 2);
   const tokens = /"(?:[^"\\]|\\.)*"|[-+0-9.eE]+|true|false|null/g;
   let cursor = 0;
   for (const match of text.matchAll(tokens)) {
@@ -1162,6 +1658,16 @@ function renderDetail() {
   $("json").setAttribute("aria-pressed", String(raw));
   const title = el("div", "head", el("h3", "", name), el("span", "inline " + color, icon(key), status));
   content.replaceChildren(title);
+  if (local) {
+    if (raw) {
+      const line = local.lines[selected];
+      content.append(
+        el("div", "head note", "Original JSON", copyButton(line, "original JSON line")),
+        line.length <= 32768 ? prettyRecord(line) : el("pre", "", line),
+      );
+    } else localDetail(r);
+    return;
+  }
   if (raw) {
     content.append(
       el(
