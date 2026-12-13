@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import errno
 import os
 import sys
-import time
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
@@ -11,6 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from nightjar.audit_chain import encode_record, tail_link
+from nightjar.locking import lock_exclusive
 from nightjar.models import Mission
 from nightjar.security import mission_sha256
 
@@ -128,25 +127,7 @@ def _append_record(
 
 
 def _lock_ledger(fd: int, timeout: float = 1.0) -> None:
-    """Lock until descriptor close. Bound contention so refusals can return."""
-    deadline = time.monotonic() + timeout
-    while True:
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return
-        except OSError as exc:
-            if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
-                raise
-            if time.monotonic() >= deadline:
-                raise TimeoutError("Audit stream busy") from exc
-            time.sleep(0.01)
+    lock_exclusive(fd, timeout, message="Audit stream busy")
 
 
 def _append_chained(path: Path, record: dict[str, Any], *, timeout: float) -> None:

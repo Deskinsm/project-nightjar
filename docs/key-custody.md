@@ -1,7 +1,9 @@
 # Proposal 001 · Approval key custody and rotation
 
-**Status — proposed for review.** Single-host software simulation only. No commands
-or formats below are available yet. This addresses T5, T6 and T17 in the
+**Status — Phase 1 offline registry.** Single-host software simulation only.
+The [administrator API](#offline-administrator-api) is isolated from normal runs.
+The signing commands, v2 approvals, live admission controls and migration
+described below remain design work. This addresses T5, T6 and T17 in the
 [threat model](threat-model.md). PR #29 already covers the policy recheck in T4. The baseline is `a51a8ef`.
 
 ## Decision for the first version
@@ -339,3 +341,87 @@ adapter. Keep normal runtime behavior unchanged until Phase 4 passes.
 - [NIST SP 800-57 Part 1 Rev. 5, general key management guidance](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final)
 - [Ed25519 serialization in cryptography](https://cryptography.io/en/latest/hazmat/primitives/asymmetric/ed25519/)
 - [SQLite synchronous settings and WAL durability](https://www.sqlite.org/pragma.html#pragma_synchronous)
+
+
+## Offline administrator API
+
+Phase 1 provides `nightjar.key_registry.OfflineRegistry` for fresh, disposable
+simulation installations. There is no new CLI command. The current run path
+still uses the caller's key and replay database. Do not point it at this
+registry. Keep the launcher disabled and workers drained for all operations.
+
+Prepare two separate absolute directories owned by the administrator with
+mode 0700 on local POSIX storage. Use canonical paths under trusted ancestors.
+Keep the control directory outside the simulator's writable tree. This phase
+runs as one administrator and does not establish separate OS accounts.
+Windows administration fails closed until ACL verification is implemented.
+The administrator lock has a separate Windows contention test.
+
+Given an Ed25519 public key and a full fingerprint independently confirmed
+by the operator, the proposed lifecycle can be exercised as follows. The
+caller supplies the paths, keys, confirmation strings and operator reference.
+
+```python
+from nightjar.key_registry import OfflineRegistry
+
+registry = OfflineRegistry(admin_dir, state_dir / "registry.sqlite3")
+first = registry.provision(key_a, confirmed=confirmed_a, operator=operator)
+registry.enable(first)
+second = registry.rotate(first, key_b, confirmed=confirmed_b, operator=operator)
+registry.enable(second)
+revoked = registry.revoke(second, operator=operator)
+assert registry.inspect() == revoked and revoked.key_id is None
+```
+
+Use `rotate(revoked, key_c, ...)` with a fresh key to recover. Every key
+change leaves the registry stopped. Explicit enable only changes the offline
+configuration. It grants no execution capability. Call `stop()` to disable
+the registry without opening SQLite. `inspect(require_enabled=True)` checks
+the pin and enabled flag at one instant. Never use it as an authorization
+decision or cache the result.
+
+The append-only event table represents both history and key state. The last
+event selects one active key or none. Enrolled fingerprints remain unique.
+The administrator pin commits to the entire ordered event history as well as
+the installation UUID, generation and selected key. It does not cover nonce
+rows. This phase creates a fresh nonce table and performs no legacy migration.
+
+If a change raises, keep the launcher disabled. Inspect `pending()` and compare
+the intended installation, generation and key with the administrator's change
+record. When independently confirmed, call `reconcile(expected_target)`.
+This can finish the pinned operation from its exact prior state or confirm its
+already committed result. It cannot cancel a pending revocation. A mismatch
+requires investigation. Never use reconciliation to accept a restored backup.
+Incomplete initial provisioning or suspected rollback requires quarantine and
+fresh provisioning with new paths, installation and key. Do not delete the
+control file to bypass a mismatch.
+
+### Interruption and restore boundaries
+
+Keep the launcher disabled and workers drained before any change. Under
+the administrator lock, verify the control file and expected pin first.
+For revocation, publish the stop and intent **before opening SQLite**.
+A busy database leaves a pending revocation that can be reconciled once
+the writer exits. A history mismatch keeps the registry stopped and requires
+investigation. Planned rotation checks history and key uniqueness inside
+SQLite before publishing intent, so a rejected replacement can leave the
+old key enabled. Failure before control publication cannot confirm a stop.
+Keep the launcher disabled until the outcome is established.
+
+The first durable control replacement publishes stopped state and the intent
+together. Until SQLite commits, `control.json` is the **only durable record**
+of a pending revocation. Restoring an earlier enabled control file in that
+window can silently undo it while the old database still matches. Never
+restore administrator-directory backups to live use. Treat suspected control
+rollback as state loss and provision a fresh installation and key.
+
+A pending rotation can only roll forward. If the intended replacement is
+wrong, finish the pinned transition while stopped, then replace that key
+before enabling. The offline `stop()` call needs a readable control file and
+the administrator lock. A failed call cannot confirm closure. Phase 4 must
+treat unreadable control state as stopped and provide independent supervision.
+
+Registry enrollment, rotation and history reads use PyNaCl's libsodium
+[Ed25519 point validation](https://doc.libsodium.org/advanced/point-arithmetic)
+before accepting a fingerprint. Use the bundled, full libsodium build from
+PyNaCl 1.6.2 or later. Do not substitute a minimal or outdated system build.

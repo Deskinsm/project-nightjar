@@ -11,6 +11,18 @@ class ApprovalReplayError(ValueError):
     """Raised when an approval nonce has already been consumed."""
 
 
+CONSUMED_APPROVALS_SQL = """
+CREATE TABLE IF NOT EXISTS consumed_approvals (
+    nonce TEXT PRIMARY KEY,
+    mission_sha256 TEXT NOT NULL,
+    policy_sha256 TEXT NOT NULL,
+    executor TEXT NOT NULL,
+    expires_at_unix INTEGER NOT NULL,
+    consumed_at_unix INTEGER NOT NULL
+)
+"""
+
+
 def default_replay_db_path() -> Path:
     """Return an absolute state path for the approval replay database."""
 
@@ -64,18 +76,7 @@ class SQLiteNonceStore:
     def _initialize(self) -> None:
         with self._connect() as connection:
             connection.execute("PRAGMA journal_mode = WAL")
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS consumed_approvals (
-                    nonce TEXT PRIMARY KEY,
-                    mission_sha256 TEXT NOT NULL,
-                    policy_sha256 TEXT NOT NULL,
-                    executor TEXT NOT NULL,
-                    expires_at_unix INTEGER NOT NULL,
-                    consumed_at_unix INTEGER NOT NULL
-                )
-                """
-            )
+            connection.execute(CONSUMED_APPROVALS_SQL)
 
         try:
             self.path.chmod(0o600)
