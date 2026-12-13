@@ -1,9 +1,9 @@
 # Proposal 001 · Approval key custody and rotation
 
-**Status — Phase 2 offline verification.** Single-host software simulation only.
+**Status — Phase 3A offline key generation.** Single-host software simulation only.
 The [administrator API](#offline-administrator-api) is isolated from normal runs.
 The [v2 reservation API](#isolated-v2-reservation) is also isolated.
-Signing commands, live admission controls and migration
+Human approval signing, live admission controls and migration
 described below remain design work. This addresses T5, T6 and T17 in the
 [threat model](threat-model.md). PR #29 already covers the policy recheck in T4. The baseline is `a51a8ef`.
 
@@ -33,17 +33,11 @@ controlled it requires a separate enrollment record.
 
 ## Custody and enrollment
 
-1. A proposed offline `nightjar keygen` creates a fresh Ed25519 key on the
-   approver's account. Require encrypted PKCS#8 PEM. Prompt twice on a private
-   terminal. Reject empty or mismatched passphrases and noninteractive use.
-   Never accept secrets from arguments, environment variables or mission files.
-   **Block persistent key generation until the encryption profile is reviewed.**
-   An ephemeral export with cryptography 49.0.0 using `BestAvailableEncryption`
-   produced PBES2 with PBKDF2-HMAC-SHA256, 2,048 iterations and AES-256-CBC.
-   This observation is not a recommended work factor or a stable library
-   contract. Select and benchmark a profile before shipping. Test the encoded
-   algorithm, KDF parameters and salt length on each supported version. Refuse
-   output outside the approved profile and never fall back to plaintext.
+1. [Offline key generation](#offline-key-generation) creates a fresh Ed25519
+   key on the approver's account. Require encrypted PKCS#8 PEM and two matching
+   passphrases of at least 12 characters on a private terminal. Never accept secrets
+   from arguments, environment variables or mission files. Review the profile
+   below before merging or using persistent keys. Reject any export outside it.
 2. Create private material exclusively in an owner-controlled directory. Apply
    owner-only permissions at creation on POSIX. Require a verified private ACL
    on Windows or refuse generation there until supported. Never overwrite an
@@ -454,3 +448,58 @@ signature and fingerprint against a separately retained public key. It
 returns nothing and ignores current enrollment, policy and time. Keep
 legacy evidence with its original verifier. Normal CLI behavior remains
 unchanged until Phase 4.
+
+
+## Offline key generation
+
+On a private POSIX account, install the optional provider from the repository
+root. Use a local filesystem with ordinary POSIX ownership and permissions.
+Keep the parent directory separate from repositories, evidence, logs,
+synchronized folders and the simulator account.
+
+```sh
+python -m pip install -e '.[keygen]'
+mkdir -m 700 "$HOME/nightjar-keys"
+nightjar keygen --output-dir "$HOME/nightjar-keys/reviewer-01"
+```
+
+Use a long, unique passphrase of at least 12 Unicode code points. Enter it
+twice without echo. Whitespace-only input is rejected. Spaces in a valid
+passphrase are preserved exactly when encoding it as UTF-8.
+There is no recovery service. The destination must be new, absolute and
+free of symlinks. Its parent must be owned by the caller and private.
+The command checks each directory through an open descriptor, refuses
+Git worktrees with a .git marker and creates the bundle with mode 0700.
+Both files are created exclusively with mode 0600. The encrypted private
+file and its directory entry are synced before the public file is created.
+Wait for a successful exit and fingerprint before sharing. A failed or interrupted
+write can leave an incomplete directory. Quarantine it and start with a
+new name. Never enroll a key from a failed run. Windows fails closed
+until access control checks are available.
+
+Keep encrypted `private.pem` on the approver account. Only transfer the
+SubjectPublicKeyInfo `public.pem` and confirm the full printed fingerprint
+separately. Generation never enrolls a key, signs an approval or authorizes
+a run. The acceptance harness continues to use separate disposable keys.
+
+### Encryption profile for review
+
+PBES2 with scrypt (N = 131072, r = 8, p = 1, 16 random salt bytes) and
+AES-256-CBC (16 random IV bytes). This uses the 128 MiB setting from
+[OWASP's scrypt guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#scrypt)
+as a work-factor reference. The optional PyCryptodomex provider exposes
+these parameters explicitly. An earlier cryptography 49.0.0 default export
+used 2048 PBKDF2 iterations. The default is implementation dependent.
+
+Before creating the bundle, reconstruct the expected DER with the exported
+salt, IV and ciphertext, require exact equality, then load the encrypted
+PEM independently with cryptography and compare the raw public keys.
+CBC does not authenticate the file. Protect the directory and independently
+check the expected fingerprint before future signing. Python cannot guarantee
+erasure of secrets in memory. A compromised approver account is out of scope.
+
+Three ephemeral trials on a Linux AMD EPYC 9V74 worker with Python 3.12,
+PyCryptodomex 3.24.2 and cryptography 49.0.0 took 0.31–0.58 seconds for
+encrypted DER export and 0.34–0.39 seconds for decryption plus public-key
+comparison. These are local measurements. Unsupported profiles or providers
+must fail without reducing the work factor.
