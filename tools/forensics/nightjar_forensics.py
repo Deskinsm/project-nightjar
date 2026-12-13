@@ -10,6 +10,7 @@ import argparse
 import json
 import sys
 from collections import Counter
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -32,23 +33,71 @@ KNOWN_REASON_CODES = frozenset(
 )
 
 _HEX64 = frozenset("0123456789abcdef")
+MAX_LINE = 1024 * 1024  # Bound a single line so a huge ledger cannot force an unbounded read.
 
 
 def _is_hex64(value: Any) -> bool:
     return isinstance(value, str) and len(value) == 64 and all(c in _HEX64 for c in value)
 
 
+def _loads_strict(line: str) -> Any:
+    """Parse one JSON value and reject duplicate keys at every level."""
+
+    def reject_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        seen: set[str] = set()
+        for key, _value in pairs:
+            if key in seen:
+                raise ValueError("duplicate JSON key")
+            seen.add(key)
+        return dict(pairs)
+
+    return json.loads(line, object_pairs_hook=reject_duplicates)
+
+
 def _parse_timestamp(value: Any) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None
     try:
+        # Accept the forms Nightjar writes (ISO-8601 UTC, with or without Z).
         normalized = value.replace("Z", "+00:00")
         parsed = datetime.fromisoformat(normalized)
-    except ValueError:
+        if parsed.tzinfo is None:
+            return None
+        # Extreme values can raise OverflowError on conversion.
+        return parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError, OSError):
         return None
-    if parsed.tzinfo is None:
-        return None
-    return parsed.astimezone(timezone.utc)
+
+
+def _iter_lines(path: Path) -> Iterator[str | None]:
+    """Yield decoded lines, or None for an oversized line. Raise on bad UTF-8.
+
+    Memory stays bounded: one line at a time, and a line longer than MAX_LINE
+    is discarded without being fully retained.
+    """
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.readline(MAX_LINE + 1)
+            if not chunk:
+                return
+            too_long = len(chunk) > MAX_LINE or (
+                len(chunk) == MAX_LINE + 1 and not chunk.endswith(b"\n")
+            )
+            if too_long:
+                if not chunk.endswith(b"\n"):
+                    while True:
+                        more = handle.read(8192)
+                        if not more:
+                            break
+                        newline = more.find(b"\n")
+                        if newline >= 0:
+                            extra = len(more) - newline - 1
+                            if extra:
+                                handle.seek(handle.tell() - extra)
+                            break
+                yield None
+                continue
+            yield chunk.decode("utf-8")
 
 
 def analyze(path: Path) -> dict[str, Any]:
@@ -62,79 +111,70 @@ def analyze(path: Path) -> dict[str, Any]:
     reasons: Counter[str] = Counter()
     hashes: Counter[str] = Counter()
     daily: Counter[str] = Counter()
-    timestamps: list[datetime] = []
+    timestamps_min: datetime | None = None
+    timestamps_max: datetime | None = None
     replay = 0
 
-    # Strict UTF-8. Invalid bytes are malformed, not replaced.
-    raw_bytes = path.read_bytes()
     try:
-        text = raw_bytes.decode("utf-8")
+        for raw in _iter_lines(path):
+            total_lines += 1
+            if raw is None:
+                malformed += 1
+                continue
+            line = raw.strip()
+            if not line:
+                malformed += 1
+                continue
+            try:
+                record = _loads_strict(line)
+            except (json.JSONDecodeError, ValueError, RecursionError):
+                malformed += 1
+                continue
+            if not isinstance(record, dict):
+                malformed += 1
+                continue
+            if record.get("event") != "mission_rejected":
+                non_rejection += 1
+                continue
+            details = record.get("details")
+            if not isinstance(details, dict):
+                malformed += 1
+                continue
+            reason = details.get("reason_code")
+            if not isinstance(reason, str) or not reason:
+                malformed += 1
+                continue
+
+            mission_hash = details.get("mission_sha256")
+            if mission_hash is not None and not _is_hex64(mission_hash):
+                malformed += 1
+                continue
+
+            ts = _parse_timestamp(record.get("timestamp_utc"))
+            if ts is None:
+                # Otherwise usable rejection, but missing a usable timestamp.
+                missing_timestamp += 1
+
+            valid += 1
+            if reason in KNOWN_REASON_CODES:
+                reasons[reason] += 1
+                if reason == "approval_replay":
+                    replay += 1
+            else:
+                unrecognized += 1
+                reasons["unrecognized"] += 1
+
+            if _is_hex64(mission_hash):
+                hashes[mission_hash] += 1
+
+            if ts is not None:
+                if timestamps_min is None or ts < timestamps_min:
+                    timestamps_min = ts
+                if timestamps_max is None or ts > timestamps_max:
+                    timestamps_max = ts
+                daily[ts.date().isoformat()] += 1
     except UnicodeDecodeError:
-        # Count the file as one malformed unit so incomplete is set.
-        # We still attempt a line-oriented scan of the decodable prefix below
-        # only if the whole file is valid; otherwise stop.
         return _incomplete_decode_report(path)
-
-    # Split only on LF so a U+2028 inside a record is not a new line.
-    # An empty file has no lines. A final newline does not create an extra line.
-    if not text:
-        lines: list[str] = []
-    else:
-        lines = text.split("\n")
-        if text.endswith("\n"):
-            lines = lines[:-1]
-
-    for raw in lines:
-        total_lines += 1
-        line = raw.strip()
-        if not line:
-            malformed += 1
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            malformed += 1
-            continue
-        if not isinstance(record, dict):
-            malformed += 1
-            continue
-        if record.get("event") != "mission_rejected":
-            non_rejection += 1
-            continue
-        details = record.get("details")
-        if not isinstance(details, dict):
-            malformed += 1
-            continue
-        reason = details.get("reason_code")
-        if not isinstance(reason, str) or not reason:
-            malformed += 1
-            continue
-
-        mission_hash = details.get("mission_sha256")
-        if mission_hash is not None and not _is_hex64(mission_hash):
-            malformed += 1
-            continue
-
-        ts = _parse_timestamp(record.get("timestamp_utc"))
-        if ts is None:
-            # Otherwise usable rejection, but missing a usable timestamp.
-            missing_timestamp += 1
-
-        valid += 1
-        if reason in KNOWN_REASON_CODES:
-            reasons[reason] += 1
-            if reason == "approval_replay":
-                replay += 1
-        else:
-            unrecognized += 1
-            reasons["unrecognized"] += 1
-
-        if _is_hex64(mission_hash):
-            hashes[mission_hash] += 1
-
-        if ts is not None:
-            timestamps.append(ts)
-            daily[ts.date().isoformat()] += 1
 
     unique_hashes = len(hashes)
     repeated_hashes = sum(1 for count in hashes.values() if count > 1)
@@ -152,12 +192,10 @@ def analyze(path: Path) -> dict[str, Any]:
         )
 
     date_range = None
-    if timestamps:
-        start = min(timestamps)
-        end = max(timestamps)
+    if timestamps_min is not None and timestamps_max is not None:
         date_range = {
-            "start_utc": start.isoformat(),
-            "end_utc": end.isoformat(),
+            "start_utc": timestamps_min.isoformat(),
+            "end_utc": timestamps_max.isoformat(),
         }
 
     incomplete = malformed > 0 or non_rejection > 0 or missing_timestamp > 0 or unrecognized > 0
@@ -184,6 +222,8 @@ def analyze(path: Path) -> dict[str, Any]:
             "Malformed and non-rejection lines are excluded from aggregates and reported separately.",
             "Unknown reason codes are counted as unrecognized and their values are not printed.",
             "Raw payloads, free-text messages, and source paths are not reproduced.",
+            "Duplicate JSON keys, oversized lines, and unconvertible timestamps are malformed or incomplete.",
+            "The ledger is streamed one bounded line at a time.",
         ],
     }
 

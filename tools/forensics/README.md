@@ -32,6 +32,8 @@ The ledger is never modified. `--json` writes a separate report file. It refuses
 - Best-effort ledgers may be incomplete; a missing line is not detectable here.
 - Malformed or non-rejection lines are excluded from aggregates and reported separately.
 - The file must be valid UTF-8. Invalid bytes mark the analysis incomplete and stop aggregation.
+- Duplicate JSON keys and lines over 1 MiB are malformed. Extreme timestamps that cannot be converted are counted as missing a timestamp.
+- The ledger is streamed one bounded line at a time. The full file is not held in memory.
 
 ## Tests
 

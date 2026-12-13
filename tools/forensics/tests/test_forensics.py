@@ -198,5 +198,91 @@ def test_unicode_line_separator_stays_one_record(tmp_path: Path) -> None:
     assert report["valid_rejections"] == 1
     assert report["malformed_records"] == 0
     assert report["incomplete"] is False
+
+
+def test_duplicate_json_keys_are_malformed(tmp_path: Path) -> None:
+    line = (
+        '{"timestamp_utc": "2026-12-03T00:00:00+00:00", '
+        '"event": "mission_rejected", "event": "mission_rejected", '
+        '"details": {"reason_code": "policy_violation", "reason_code": "approval_replay", '
+        '"mission_sha256": null}}\n'
+    )
+    path = tmp_path / "dupes.jsonl"
+    path.write_text(line, encoding="utf-8")
+    report = analyze(path)
+    assert report["malformed_records"] == 1
+    assert report["valid_rejections"] == 0
+    assert report["incomplete"] is True
+    assert report["approval_replay_count"] == 0
+
+
+def test_timestamp_overflow_is_incomplete(tmp_path: Path) -> None:
+    from nightjar_forensics import _parse_timestamp
+
+    assert _parse_timestamp("99999-01-01T00:00:00+00:00") is None
+    line = json.dumps(
+        {
+            "timestamp_utc": "99999-01-01T00:00:00+00:00",
+            "mission_id": None,
+            "event": "mission_rejected",
+            "details": {"reason_code": "policy_violation", "mission_sha256": None},
+        }
+    )
+    path = tmp_path / "overflow.jsonl"
+    path.write_text(line + "\n", encoding="utf-8")
+    report = analyze(path)
+    assert report["valid_rejections"] == 1
+    assert report["missing_timestamp_records"] == 1
+    assert report["incomplete"] is True
+    assert report["date_range_utc"] is None
+
+
+def test_oversized_line_is_malformed_and_bounded(tmp_path: Path) -> None:
+    from nightjar_forensics import MAX_LINE
+
+    path = tmp_path / "huge.jsonl"
+    with path.open("wb") as handle:
+        handle.write(b"{" + b"x" * (MAX_LINE + 8) + b"\n")
+        handle.write(
+            json.dumps(
+                {
+                    "timestamp_utc": "2026-12-03T00:00:00+00:00",
+                    "mission_id": None,
+                    "event": "mission_rejected",
+                    "details": {"reason_code": "policy_violation", "mission_sha256": None},
+                }
+            ).encode()
+            + b"\n"
+        )
+    report = analyze(path)
+    assert report["total_lines"] == 2
+    assert report["malformed_records"] == 1
+    assert report["valid_rejections"] == 1
+    assert report["incomplete"] is True
+
+
+def test_deeply_nested_line_is_malformed(tmp_path: Path) -> None:
+    path = tmp_path / "deep.jsonl"
+    with path.open("w", encoding="utf-8") as handle:
+        handle.write("[" * 50_000 + "]" * 50_000 + "\n")
+        handle.write(
+            json.dumps(
+                {
+                    "timestamp_utc": "2026-12-03T00:00:00+00:00",
+                    "mission_id": None,
+                    "event": "mission_rejected",
+                    "details": {"reason_code": "policy_violation", "mission_sha256": None},
+                }
+            )
+            + "\n"
+        )
+    report = analyze(path)
+    assert report["total_lines"] == 2
+    assert report["malformed_records"] == 1
+    assert report["valid_rejections"] == 1
+    assert report["incomplete"] is True
+
+
+def test_missing_ledger(tmp_path: Path) -> None:
     code = main([str(tmp_path / "missing.jsonl")])
     assert code == 2
