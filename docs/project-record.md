@@ -387,10 +387,10 @@ For the MAVSDK executor, approval verification and nonce consumption occur insid
 Near-term work:
 
 1. Separate structural schema limits from operational policy limits.
-3. Introduce an audit-sink abstraction.
-4. Automate external anchoring of audit checkpoints.
-5. Define signing-key custody and rotation.
-6. Add hardware-in-the-loop testing.
+2. Introduce an audit-sink abstraction.
+3. Automate external anchoring of audit checkpoints.
+4. Review the [signing-key custody and rotation proposal](key-custody.md).
+5. Add hardware-in-the-loop testing.
 
 Completed in this and prior milestones:
 
@@ -406,7 +406,7 @@ Completed in this and prior milestones:
 Potential later work:
 
 - Multiple trusted approvers
-- Public-key identifiers and rotation
+- Overlapping key rotation windows
 - Executor configuration hashing
 - Distributed replay protection
 - Geofencing
