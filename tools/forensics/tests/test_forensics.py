@@ -8,7 +8,7 @@ import pytest
 
 # Allow running tests without installing the package. Stays inside tools/forensics/.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from nightjar_forensics import analyze, main  # noqa: E402
+from nightjar_forensics import analyze, main
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -25,6 +25,7 @@ def test_analyze_sample_ledger() -> None:
     assert report["approval_replay_count"] == 1
     assert report["unique_mission_hashes"] == 2
     assert report["repeated_mission_hashes"] == 1
+    assert "source" not in report
 
     reasons = {item["reason_code"]: item for item in report["reason_breakdown"]}
     assert reasons["policy_violation"]["count"] == 2
@@ -38,7 +39,6 @@ def test_analyze_sample_ledger() -> None:
     assert daily["2026-12-01"] == 2
     assert daily["2026-12-02"] == 2
 
-    # No raw message or payload leakage in the aggregate.
     serialized = json.dumps(report)
     assert "Mission violates policy" not in serialized
     assert "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" not in serialized
@@ -66,6 +66,105 @@ def test_cli_json_export(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> 
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert payload["valid_rejections"] == 4
     assert payload["unverified"] is True
+    assert "source" not in payload
+
+
+def test_json_refuses_to_overwrite_ledger(tmp_path: Path) -> None:
+    ledger = tmp_path / "victim.jsonl"
+    ledger.write_text(FIXTURES.joinpath("sample_rejections.jsonl").read_text(encoding="utf-8"))
+    original = ledger.read_bytes()
+    code = main([str(ledger), "--json", str(ledger)])
+    assert code == 2
+    assert ledger.read_bytes() == original
+
+
+def test_json_refuses_to_overwrite_existing_file(tmp_path: Path) -> None:
+    ledger = FIXTURES / "sample_rejections.jsonl"
+    existing = tmp_path / "already.json"
+    existing.write_text("keep me\n", encoding="utf-8")
+    code = main([str(ledger), "--json", str(existing)])
+    assert code == 2
+    assert existing.read_text(encoding="utf-8") == "keep me\n"
+
+
+def test_unrecognized_reason_code_not_printed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    planted = "\\x1b[31mSSN 123-45-6789\\x1b[0m"
+    line = json.dumps(
+        {
+            "timestamp_utc": "2026-12-03T00:00:00+00:00",
+            "mission_id": None,
+            "event": "mission_rejected",
+            "details": {
+                "reason_code": planted,
+                "mission_sha256": None,
+            },
+        }
+    )
+    path = tmp_path / "planted.jsonl"
+    path.write_text(line + "\n", encoding="utf-8")
+    report = analyze(path)
+    assert report["unrecognized_reason_codes"] == 1
+    assert report["incomplete"] is True
+    assert any(item["reason_code"] == "unrecognized" for item in report["reason_breakdown"])
+    code = main([str(path)])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert planted not in out
+    assert "SSN" not in out
+    assert "unrecognized" in out
+
+
+def test_invalid_utf8_is_malformed(tmp_path: Path) -> None:
+    path = tmp_path / "bad.jsonl"
+    path.write_bytes(b"\xff\xfe not utf-8\n")
+    report = analyze(path)
+    assert report["incomplete"] is True
+    assert report["malformed_records"] == 1
+    assert report["valid_rejections"] == 0
+
+
+def test_unparseable_timestamp_is_incomplete(tmp_path: Path) -> None:
+    line = json.dumps(
+        {
+            "timestamp_utc": "not-a-date",
+            "mission_id": None,
+            "event": "mission_rejected",
+            "details": {
+                "reason_code": "policy_violation",
+                "mission_sha256": None,
+            },
+        }
+    )
+    path = tmp_path / "bad_ts.jsonl"
+    path.write_text(line + "\n", encoding="utf-8")
+    report = analyze(path)
+    assert report["valid_rejections"] == 1
+    assert report["missing_timestamp_records"] == 1
+    assert report["incomplete"] is True
+    assert report["daily_counts_utc"] == []
+
+
+def test_non_hex_hash_is_malformed(tmp_path: Path) -> None:
+    line = json.dumps(
+        {
+            "timestamp_utc": "2026-12-03T00:00:00+00:00",
+            "mission_id": None,
+            "event": "mission_rejected",
+            "details": {
+                "reason_code": "policy_violation",
+                "mission_sha256": "z" * 64,
+            },
+        }
+    )
+    path = tmp_path / "bad_hash.jsonl"
+    path.write_text(line + "\n", encoding="utf-8")
+    report = analyze(path)
+    assert report["malformed_records"] == 1
+    assert report["valid_rejections"] == 0
+    assert report["unique_mission_hashes"] == 0
+    assert report["incomplete"] is True
 
 
 def test_missing_ledger(tmp_path: Path) -> None:
