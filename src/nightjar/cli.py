@@ -55,6 +55,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="nightjar")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    keygen = subparsers.add_parser(
+        "keygen", help="Create an encrypted offline Ed25519 key pair (POSIX only)."
+    )
+    keygen.add_argument(
+        "--output-dir",
+        type=Path,
+        required=True,
+        help="New absolute directory under a private parent outside Git.",
+    )
+
     audit = subparsers.add_parser("audit", help="Inspect an audit log offline.")
     verify = audit.add_subparsers(dest="audit_command", required=True).add_parser("verify")
     verify.add_argument("path", type=Path)
@@ -121,6 +131,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
+
+    if args.command == "keygen":
+        from nightjar.keygen import run_keygen
+
+        return run_keygen(args.output_dir)
 
     if args.command == "audit":
         try:

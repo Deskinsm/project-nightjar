@@ -96,6 +96,8 @@ pip install -e ".[dev]"
 pytest
 nightjar validate missions/example_mission.json
 ```
+For an offline Ed25519 key pair on POSIX, see the [key generation guide](docs/key-custody.md#offline-key-generation). Enrollment and approval are separate steps.
+
 ### Optional PX4/MAVSDK simulation support
 
 MAVSDK is intentionally kept outside the core dependency set.
