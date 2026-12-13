@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 from pydantic import Field, model_validator
 
 from nightjar.home import FRAME_ID, HomeSnapshot, home_sha256
+from nightjar.key_validation import valid_ed25519_point
 from nightjar.models import Mission, StrictModel
 from nightjar.policy import PolicyLimits
 from nightjar.security import canonical_json_bytes, mission_sha256, policy_sha256
@@ -110,6 +111,11 @@ def verify_approval(
     max_clock_skew_seconds: int = 30,
     max_lifetime_seconds: int = 300,
 ) -> ApprovalPayload:
+    if not isinstance(public_key, Ed25519PublicKey) or not valid_ed25519_point(
+        public_key.public_bytes_raw()
+    ):
+        raise ApprovalError("Invalid Ed25519 public point")
+
     try:
         signature = base64.b64decode(
             envelope.signature_b64,
