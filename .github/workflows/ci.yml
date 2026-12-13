@@ -47,6 +47,10 @@ jobs:
       - name: Run tests
         run: pytest
 
+      - name: Test offline Observatory clients
+        if: matrix.python-version == '3.12'
+        run: node --test clients/atak-plugin/offline-demo.test.mjs clients/observatory/inspector.test.mjs
+
   windows-audit:
     name: Windows audit locking
     runs-on: windows-latest

@@ -6,9 +6,15 @@ Nightjar is a simulation-only research project about separating AI proposals fro
 
 **Start with [Nightjar Observatory](clients/atak-plugin/offline-demo.html):** Download the HTML file and open it locally. It uses three fictional report-export examples to show why a policy result is not an approval. It never connects to a service or carries out a request.
 
-**[Open the Evidence Inspector prototype](clients/observatory/inspector.html)** by downloading the raw HTML file and opening it in a browser with JavaScript enabled. Script-free viewers show a static mission timeline and one expanded JSON record. Choose **Show edit** to see how a changed altitude affects line 3, then **View original** to compare. The replay and failure samples show how a consistent log can record a refusal or a failed mission.
+**[Open the Evidence Inspector](clients/observatory/inspector.html)** by downloading the raw HTML file and opening it in a browser with JavaScript enabled. Script-free viewers show a static mission timeline and one expanded JSON record. Choose **Show edit** to see how a changed altitude affects line 3, then **View original** to compare. The replay and failure samples show how a consistent log can record a refusal or a failed mission.
 
-All four cases are synthetic. The inspector displays the Python verifier's saved results offline. It cannot import files, verify live evidence, authorize requests or execute missions. For real logs use [the offline CLI verifier](#verify-audit-evidence-offline). To refresh the embedded samples after an editable install, run `python clients/observatory/samples.py` from the repository root.
+**Open JSONL** reads one local mission log or rejection ledger in memory. Use **Guide → Save sample JSONL** to try this with a fictional case. Imported files always show **Unverified**, even when the same bytes passed a precomputed sample check. Use [the offline CLI verifier](#verify-audit-evidence-offline) with an independently retained checkpoint for integrity verification.
+
+- Only use trusted copies of the inspector. It makes no network requests and stores no file contents in browser storage. Copy buttons write to the system clipboard. **Close file** returns to the examples.
+- The timeline follows file order. Filter refusals by reason and mission ID, including records with no ID. The JSON tab shows the original line for imports. The summary abbreviates long fields.
+- Choose a completed, newline-terminated UTF-8 file. Limits are 8 MiB per file, 5,000 records, 1 MiB per line, 32 levels of nesting and a per-record complexity limit. Use a smaller evidence copy for inspection and retain the original for verification.
+- Structural checks reject malformed records, duplicate keys, unsupported chain formats, mixed mission IDs within a lifecycle log and mixed legacy/chained files. A failed import leaves the prior view visible. Legacy logs can be viewed separately.
+- Browser previews without JavaScript only display the static example. After an editable install, run `python clients/observatory/samples.py` from the repository root to refresh embedded examples.
 
 > **Constitution:** An intelligent planner may propose actions. Only deterministic policy and cryptographic human authorization may permit execution.
 
