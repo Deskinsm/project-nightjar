@@ -96,7 +96,7 @@ pip install -e ".[dev]"
 pytest
 nightjar validate missions/example_mission.json
 ```
-For an offline Ed25519 key pair on POSIX, see the [key generation guide](docs/key-custody.md#offline-key-generation). Enrollment and approval are separate steps.
+For an offline Ed25519 key pair on POSIX, see the [key generation guide](docs/key-custody.md#offline-key-generation). The [human review guide](docs/key-custody.md#offline-human-approval) explains how to sign a v2 proposal with `nightjar approve`. Enrollment is separate. The current `run` command cannot consume v2 approvals.
 
 ### Optional PX4/MAVSDK simulation support
 

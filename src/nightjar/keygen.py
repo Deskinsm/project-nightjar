@@ -112,7 +112,7 @@ def _directory(stack: ExitStack, parent: int | None, name: str) -> int:
     raise ValueError
 
 
-def _parent(stack: ExitStack, path: Path) -> int:
+def _private_parent(stack: ExitStack, path: Path) -> int:
     if path.anchor != "/" or not path.name or ".." in path.parts:
         raise ValueError
     parent = None
@@ -121,6 +121,11 @@ def _parent(stack: ExitStack, path: Path) -> int:
     info = os.fstat(parent)
     if info.st_uid != os.geteuid() or info.st_mode & 0o077:
         raise ValueError
+    return parent
+
+
+def _parent(stack: ExitStack, path: Path) -> int:
+    parent = _private_parent(stack, path)
     try:
         os.stat(path.name, dir_fd=parent, follow_symlinks=False)
     except FileNotFoundError:

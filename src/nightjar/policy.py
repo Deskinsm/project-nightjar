@@ -40,6 +40,9 @@ class PolicyLimits:
 class PolicyDecision:
     approved: bool
     reasons: tuple[str, ...]
+    total_hold_seconds: int = 0
+    total_horizontal_distance_m: float = 0.0
+    goto_actions: int = 0
 
 
 class PolicyEngine:
@@ -164,5 +167,8 @@ class PolicyEngine:
 
         return PolicyDecision(
             approved=not reasons,
+            total_hold_seconds=total_hold_seconds,
+            total_horizontal_distance_m=total_horizontal_distance_m,
+            goto_actions=goto_actions,
             reasons=tuple(dict.fromkeys(reasons)),
         )

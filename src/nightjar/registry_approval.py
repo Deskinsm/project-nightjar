@@ -33,6 +33,8 @@ from nightjar.policy import PolicyEngine, PolicyLimits
 from nightjar.replay import ApprovalReplayError
 from nightjar.security import sha256_hex
 
+MAVSDK_RESERVE_SECONDS = 100
+
 
 class PayloadV2(ApprovalPayload):
     model_config = ConfigDict(strict=True)
@@ -56,23 +58,25 @@ class PayloadV2(ApprovalPayload):
         return self
 
 
-class _Envelope(SignedApproval):
+class EnvelopeV2(SignedApproval):
     model_config = ConfigDict(strict=True)
     payload: PayloadV2
 
 
-def _unique(pairs: list[tuple]) -> dict:
+def unique_fields(pairs: list[tuple]) -> dict:
     result = dict(pairs)
     if len(result) != len(pairs):
         raise ValueError("Duplicate approval field")
     return result
 
 
-def _parse(data: bytes) -> _Envelope:
+def _parse(data: bytes) -> EnvelopeV2:
     if not isinstance(data, bytes) or len(data) > 8192:
         raise ApprovalError("Expected at most 8192 bytes of approval JSON")
     try:
-        return _Envelope.model_validate(json.loads(data.decode("utf-8"), object_pairs_hook=_unique))
+        return EnvelopeV2.model_validate(
+            json.loads(data.decode("utf-8"), object_pairs_hook=unique_fields)
+        )
     except (ValueError, RecursionError) as exc:
         raise ApprovalError("Invalid v2 approval") from exc
 
@@ -112,7 +116,7 @@ def _reserve(db: sqlite3.Connection, payload: PayloadV2) -> None:
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger'").fetchone():
         raise RegistryError("Unexpected registry trigger")
     now = time()
-    minimum = 100 if payload.executor == "mavsdk" else 0
+    minimum = MAVSDK_RESERVE_SECONDS if payload.executor == "mavsdk" else 0
     if not (payload.issued_at_unix <= now + 30 and payload.expires_at_unix - now > minimum):
         raise ApprovalError("Insufficient remaining lifetime or future issuance")
     result = db.execute(
