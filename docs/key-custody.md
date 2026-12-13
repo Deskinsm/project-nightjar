@@ -1,10 +1,10 @@
 # Proposal 001 · Approval key custody and rotation
 
-**Status — Phase 3B offline human approval.** Single-host software simulation only.
+**Status — Phase 4A isolated admission supervisor.** Single-host software simulation only.
 The [administrator API](#offline-administrator-api) is isolated from normal runs.
 The [v2 reservation API](#isolated-v2-reservation) is also isolated.
-Live admission controls and migration
-described below remain design work. This addresses T5, T6 and T17 in the
+The [supervisor model](#isolated-admission-supervisor) has no command channel.
+Live admission controls and migration remain design work. This addresses T5, T6 and T17 in the
 [threat model](threat-model.md). PR #29 already covers the policy recheck in T4. The baseline is `a51a8ef`.
 
 ## Decision for the first version
@@ -556,3 +556,80 @@ The default is 120 seconds. Use `--ttl-seconds` for 1–300 seconds with
 hold and land. At the default, **less than 20 seconds** are available to
 reserve a MAVSDK simulation approval. The command reports both UTC deadlines.
 Phase 4 must enforce dispatch timing and replace the old authorization path.
+
+
+## Isolated admission supervisor
+
+`nightjar.supervisor.Supervisor` is a single-host concurrency model. It has
+no listener, CLI, simulator adapter or execution authority. Use disposable
+state. No existing run path honors this stop yet. The trusted host owns the
+only supervisor instance and authenticates administrative requests before
+calling it. Never expose the object or its methods to workers. Authentication,
+process isolation and exclusive command-channel ownership still need
+integration tests before cutover.
+
+### Stop and restart
+
+1. Call `stop()` immediately. Inspect the returned report's `closed` flag.
+   A stop marker gives waiting stops priority over ordinary work. The gate
+   protects only in-memory transitions. Closing discards the current session
+   and pending check, even during an enable attempt. The two-second target
+   assumes a responsive local process. It excludes transport and persistence.
+2. A missing reply or `stop unconfirmed` requires operator escalation. Never
+   infer closure from a timeout or automatically restart. A timed-out gate
+   leaves a marker that prevents this instance from admitting further checks.
+   A lost reply cannot be reconstructed from a database or a copied report.
+   Leave recovery running independently.
+3. After confirmed closure, separately call `publish_stop(report)` to record
+   the durable stop using the administrator controls. This step can block.
+   A busy manager or failed write leaves durability unconfirmed. Investigate
+   and retry with the current receipt. A newer stop supersedes older receipts.
+   Reports describe the operation at the time it completed. Never interpret
+   a saved receipt as current registry status or proof of key revocation.
+   The separate registry revoke operation owns the database outcome.
+4. On startup or restart, begin closed even if controls say enabled. Obtain a
+   fresh stop and durable receipt. With workers drained, reconcile controls,
+   outstanding stops and the expected pin with the administrator. Require a
+   fresh administrator request to enable the registry. Then call
+   `enable(saved, expected_pin)`. This checks current enabled state and the
+   independent pin outside the gate, then checks receipt identity again
+   inside it. Failure, a stale result or an exception leaves admission closed.
+   The supervisor never writes enabled state.
+
+### Registry changes during admission
+
+Each registry enable writes a fresh UUID to the protected control file,
+including when re-enabling the same key. Earlier control files still load.
+The supervisor requires a fresh enable before it can use one. The UUID is
+local control metadata and leaves approval bytes and the database unchanged.
+
+Before admission and again before a successful synthetic handoff, the
+supervisor checks enabled state, the complete pin against SQLite and the
+enable UUID. A mismatch, timeout or unreadable state invalidates the current
+session and pending work. Restoring access alone cannot reopen it. A late
+read from an old session cannot close or authorize a newer session.
+
+The registry writer lock spans verification through the in-memory decision.
+All blocking reads happen outside the supervisor gate. Cooperating direct
+registry stops and revocations take effect at the next check. An operation
+that won the lock first can finish its decision. For immediate closure call
+`Supervisor.stop()` first. It takes neither the registry lock nor SQLite.
+There is no background watcher or protection against restored control files.
+
+### Synthetic handoff only
+
+The trusted host keeps the saved receipt as the session identity. Supply it
+to `begin_check` with absolute monotonic and UTC cutoffs. A single outstanding
+check is allowed. A stalled check requires completion or stop before another
+can begin. Workers receive only a random correlation ID. The trusted host
+calls `finish_check` with the matching ID and a validated result. A failed
+result consumes the slot. A late, duplicate, expired or superseded result
+cannot increment the synthetic handoff counter. A stop cannot undo an
+increment that already won. No permit is returned or queued for later use.
+
+Phase 4B must bind the result to actual registry-backed authorization and
+remove legacy dispatch alternatives. Phase 4C must demonstrate a bounded
+adapter handoff, fresh checks before each command, independent recovery and
+stop ordering in the simulator. A counter test alone establishes none of
+those adapter properties. Windows tests use control doubles because the
+offline registry requires POSIX administrator permissions.
