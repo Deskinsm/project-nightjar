@@ -143,3 +143,18 @@ def test_untrusted_signature_is_rejected() -> None:
             expected_executor="mavsdk",
             now_unix=NOW + 1,
         )
+
+
+def test_invalid_public_point_refused_before_signature_processing():
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    _, mission, limits, envelope = build_signed_approval()
+    with pytest.raises(ApprovalError, match="Invalid Ed25519 public point"):
+        verify_approval(
+            envelope=envelope,
+            public_key=Ed25519PublicKey.from_public_bytes(bytes(32)),
+            mission=mission,
+            limits=limits,
+            expected_executor="mavsdk",
+            now_unix=NOW + 1,
+        )
