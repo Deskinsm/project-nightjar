@@ -319,7 +319,7 @@ def main() -> int:
         cmd = [
             sys.executable,
             "-m",
-            "nightjar.cli",
+            "scripts.acceptance_v1",
             "run",
             str(MISSION_PATH),
             "--executor",
@@ -495,7 +495,7 @@ def main() -> int:
         "",
         "## Results",
         "",
-        "CLI validation (via `nightjar run --executor mavsdk`):",
+        "Legacy v1 acceptance only (via scripts.acceptance_v1):",
         f"- Signed mission: {'PASS' if success['passed'] else 'FAIL'} — {success['detail']}",
         f"- Replay rejection: {'PASS' if replay['passed'] else 'FAIL'} — {replay['detail']}",
         "",

@@ -245,7 +245,7 @@ def _issue(args: Namespace, stack: ExitStack) -> None:
     deadline = payload.expires_at_unix - (
         MAVSDK_RESERVE_SECONDS if payload.executor == "mavsdk" else 0
     )
-    print("Signed for offline simulation review. The current run command cannot use v2.")
+    print("Signed for simulation review. Only supervised dry-run accepts v2 in this phase.")
     print("Reserve before", datetime.fromtimestamp(deadline, timezone.utc).isoformat())
     print("Expires at", datetime.fromtimestamp(payload.expires_at_unix, timezone.utc).isoformat())
 

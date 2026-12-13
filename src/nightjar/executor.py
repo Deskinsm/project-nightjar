@@ -19,11 +19,11 @@ class DryRunExecutor:
 
     log_directory: Path | None = None
 
-    def execute(self, mission: Mission) -> ExecutionResult:
+    def execute(self, mission: Mission, *, signer: dict[str, str] | None = None) -> ExecutionResult:
         log_path = write_audit_record(
             mission_id=mission.mission_id,
             event="mission_started",
-            details={"description": mission.description},
+            details={"description": mission.description, **(signer or {})},
             log_directory=self.log_directory,
         )
 

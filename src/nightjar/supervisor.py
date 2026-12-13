@@ -140,13 +140,20 @@ class Supervisor:
             self._management.release()
 
     @contextmanager
-    def _checked(self, session: StopReport) -> Iterator[bool]:
+    def _checked(
+        self,
+        session: StopReport,
+        *,
+        verification: AbstractContextManager[tuple[Pin, UUID]] | None = None,
+    ) -> Iterator[bool]:
         """Refresh outside the gate. Hold registry writer exclusion through the decision."""
         with self._gate:
             expected = self._active
         with ExitStack() as stack:
             try:
-                matches = stack.enter_context(self._controls.enabled_session()) == expected
+                if verification is None:
+                    verification = self._controls.enabled_session()
+                matches = stack.enter_context(verification) == expected
             except Exception:  # noqa: BLE001 - unavailable controls invalidate this session
                 matches = False
             with self._gate:

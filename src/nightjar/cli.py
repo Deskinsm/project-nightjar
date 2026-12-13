@@ -2,22 +2,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import sqlite3
 from pathlib import Path
 
-from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
-from pydantic import ValidationError
 
-from nightjar.approval import ApprovalError, SignedApproval
+from nightjar.approval import SignedApproval
 from nightjar.audit import Rejection, write_rejection_best_effort
 from nightjar.audit_chain import verify_audit
-from nightjar.authorization import verify_and_consume_approval
-from nightjar.executor import DryRunExecutor
 from nightjar.models import Mission
 from nightjar.policy import PolicyDecision, PolicyEngine, PolicyLimits
-from nightjar.replay import ApprovalReplayError, SQLiteNonceStore
 
 
 def load_mission(path: Path) -> Mission:
@@ -106,7 +100,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = subparsers.add_parser(
         "run",
-        help="Authorize and execute a mission.",
+        help="Request a supervised v2 dry run. MAVSDK is unavailable until Phase 4C.",
+        allow_abbrev=False,
     )
     run.add_argument("mission", type=Path)
     run.add_argument(
@@ -121,18 +116,6 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="Signed approval envelope in JSON format.",
     )
-    run.add_argument(
-        "--public-key-file",
-        type=Path,
-        required=True,
-        help="Trusted Ed25519 approver public key in PEM format.",
-    )
-    run.add_argument(
-        "--nonce-db",
-        type=Path,
-        help="Optional path to the consumed-approval SQLite database.",
-    )
-
     home = subparsers.add_parser(
         "home",
         help="Trusted home commands.",
@@ -201,111 +184,58 @@ def main() -> int:
         )
         return reason.exit_code
 
-    def reject_authorization(exc: Exception) -> int:
-        print(f"Execution blocked: {exc}")
-        if isinstance(exc, ApprovalReplayError):
-            return reject(Rejection.APPROVAL_REPLAY)
-        if isinstance(exc, sqlite3.Error):
-            return reject(Rejection.NONCE_STORE_ERROR)
-        return reject(Rejection.APPROVAL_INVALID)
-
-    try:
-        mission = load_mission(args.mission)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValidationError) as exc:
-        print(f"Mission could not be loaded: {exc}")
-        return reject(Rejection.MISSION_LOAD_ERROR)
-
-    limits = PolicyLimits()
-    policy_engine = PolicyEngine(limits)
-
-    decision = policy_engine.evaluate(mission)
-    print_decision(mission, decision)
-    if not decision.approved:
-        return reject(Rejection.POLICY_VIOLATION)
-
     if args.command == "validate":
-        return 0
+        try:
+            mission = load_mission(args.mission)
+        except (OSError, ValueError, RecursionError):
+            print("Mission could not be loaded.")
+            return reject(Rejection.MISSION_LOAD_ERROR)
+        decision = PolicyEngine(PolicyLimits()).evaluate(mission)
+        print_decision(mission, decision)
+        return 0 if decision.approved else reject(Rejection.POLICY_VIOLATION)
+
+    from nightjar.supervised_run import UncertainResult, parse_mission, submit
 
     try:
-        envelope = load_signed_approval(args.approval_file)
-        public_key = load_ed25519_public_key(args.public_key_file)
-        nonce_store = SQLiteNonceStore(args.nonce_db)
-    except (
-        OSError,
-        json.JSONDecodeError,
-        ValidationError,
-        ValueError,
-        TypeError,
-        UnsupportedAlgorithm,
-        sqlite3.Error,
-    ) as exc:
-        print(f"Authorization material could not be loaded: {exc}")
+        with args.mission.open("rb") as source:
+            proposal = source.read(65537)
+        mission = parse_mission(proposal)
+    except (OSError, ValueError, RecursionError):
+        print("Mission could not be loaded.")
+        return reject(Rejection.MISSION_LOAD_ERROR)
+    if not PolicyEngine(PolicyLimits()).evaluate(mission).approved:
+        print("Mission violates policy.")
+        return reject(Rejection.POLICY_VIOLATION)
+    if args.executor != "dry-run":
+        print("MAVSDK run disabled pending supervised integration.")
+        return reject(Rejection.EXECUTOR_DISABLED)
+    try:
+        with args.approval_file.open("rb") as source:
+            data = source.read(8193)
+        if len(data) > 8192:
+            raise ValueError
+    except (OSError, ValueError):
+        print("Authorization material could not be loaded.")
         return reject(Rejection.AUTHORIZATION_LOAD_ERROR)
-
-    if args.executor == "dry-run":
-        try:
-            verify_and_consume_approval(
-                envelope=envelope,
-                public_key=public_key,
-                mission=mission,
-                limits=limits,
-                expected_executor=args.executor,
-                nonce_store=nonce_store,
-            )
-        except (ApprovalError, ApprovalReplayError, sqlite3.Error) as exc:
-            return reject_authorization(exc)
-
-        print("Signed approval verified and consumed.")
-
-        result = DryRunExecutor().execute(mission)
-        print(f"Dry run complete. Audit log: {result.log_path}")
-        return 0
-
-    if args.executor == "mavsdk":
-        # Approval consumption stays inside MavsdkExecutor so capability and
-        # policy checks can reject the mission before the nonce is spent.
-        try:
-            from nightjar.mavsdk_executor import (
-                HomeMismatchError,
-                HomeUnavailableError,
-                MavsdkExecutor,
-                MavsdkExecutorError,
-                MavsdkPolicyRejectedError,
-                UnsupportedMavsdkActionError,
-            )
-
-            executor = MavsdkExecutor(
-                public_key=public_key,
-                nonce_store=nonce_store,
-                limits=limits,
-            )
-            result = executor.execute(mission, approval=envelope)
-        except (ApprovalError, ApprovalReplayError, sqlite3.Error) as exc:
-            return reject_authorization(exc)
-        except (UnsupportedMavsdkActionError, MavsdkPolicyRejectedError) as exc:
-            print(f"Execution blocked: {exc}")
-            if isinstance(exc, UnsupportedMavsdkActionError):
-                return reject(Rejection.UNSUPPORTED_ACTION)
-            return reject(Rejection.MAVSDK_POLICY_REJECTED)
-        except HomeUnavailableError as exc:
-            print(f"Home unavailable: {exc}")
-            return reject(Rejection.HOME_UNAVAILABLE)
-        except HomeMismatchError as exc:
-            print(f"Home mismatch: {exc}")
-            return reject(Rejection.HOME_MISMATCH)
-        except MavsdkExecutorError as exc:
-            print(f"Execution failed: {exc}")
-            return 5
-        except Exception as exc:  # noqa: BLE001
-            print(f"Execution failed: {exc}")
-            return 5
-
-        print("Signed approval verified and consumed.")
-        print(f"MAVSDK simulation complete. Audit log: {result.log_path}")
-        return 0
-
-    print(f"Unsupported executor: {args.executor}")
-    return 5
+    try:
+        code = submit(proposal, data)
+    except UncertainResult:
+        print("Supervisor response lost. Check host evidence. The approval may be spent.")
+        return 5
+    except (OSError, ValueError, KeyError, RuntimeError):
+        print("Supervisor unavailable.")
+        return reject(Rejection.ADMISSION_CLOSED)
+    print(
+        {
+            0: "Signed approval verified and consumed. Dry run complete.",
+            1: "Mission violates policy.",
+            2: "Mission could not be loaded.",
+            3: "Authorization material could not be loaded.",
+            4: "Authorization refused. Check the supervisor rejection ledger.",
+            5: "Dry-run evidence failed. The approval may be spent.",
+        }[code]
+    )
+    return code
 
 
 def _home_snapshot(args: argparse.Namespace) -> int:

@@ -58,6 +58,8 @@ class Rejection(Enum):
         3,
         "Authorization material could not be loaded.",
     )
+    ADMISSION_CLOSED = ("admission_closed", 4, "Supervised admission unavailable.")
+    EXECUTOR_DISABLED = ("executor_disabled", 4, "Executor unavailable during integration.")
     APPROVAL_INVALID = ("approval_invalid", 4, "Approval verification failed.")
     APPROVAL_REPLAY = ("approval_replay", 4, "Approval nonce has already been used.")
     NONCE_STORE_ERROR = ("nonce_store_error", 4, "Could not consume the approval nonce.")
