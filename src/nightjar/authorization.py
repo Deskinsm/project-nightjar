@@ -4,10 +4,18 @@ import time
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from nightjar.approval import ApprovalPayload, SignedApproval, verify_approval
+from nightjar.approval import ApprovalError, ApprovalPayload, SignedApproval, verify_approval
 from nightjar.models import Mission
-from nightjar.policy import PolicyLimits
+from nightjar.policy import PolicyEngine, PolicyLimits
 from nightjar.replay import NonceStore
+
+
+class ApprovalPolicyError(ApprovalError):
+    """Raised when a validly signed approval covers a mission that fails policy.
+
+    The policy hash binds the limits, not the decision. Re-evaluating here keeps
+    authorization self-contained instead of relying on an earlier caller check.
+    """
 
 
 def verify_and_consume_approval(
@@ -22,9 +30,10 @@ def verify_and_consume_approval(
     max_clock_skew_seconds: int = 30,
     max_lifetime_seconds: int = 300,
 ) -> ApprovalPayload:
-    """Verify an approval and atomically consume its nonce.
+    """Verify an approval, re-check policy, and atomically consume its nonce.
 
-    Verification always occurs before nonce consumption. Execution must occur
+    Signature verification and policy evaluation both occur before nonce
+    consumption, so a refused approval is never spent. Execution must occur
     only after this function returns successfully.
     """
 
@@ -40,6 +49,12 @@ def verify_and_consume_approval(
         max_clock_skew_seconds=max_clock_skew_seconds,
         max_lifetime_seconds=max_lifetime_seconds,
     )
+
+    decision = PolicyEngine(limits).evaluate(mission)
+    if not decision.approved:
+        raise ApprovalPolicyError(
+            "Signed approval covers a mission that fails policy: " + "; ".join(decision.reasons)
+        )
 
     nonce_store.consume(
         nonce=payload.nonce,
