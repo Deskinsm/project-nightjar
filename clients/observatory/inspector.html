@@ -786,6 +786,26 @@ dialog p {
     font-size: 12px;
   }
 }
+/* File previews may strip scripts without honoring noscript. */
+html:not(.ready) :is(#interactive, #help, #guide), .ready #preview { display: none }
+#preview .row { align-items: center }
+#preview .row[aria-current] { background: #113235; color: var(--mint); border-color: #287568 }
+#preview .row .node { font: 12px var(--mono) }
+#preview .events { padding: 8px }
+#preview .caption { font-size: 13px; line-height: 1.6; margin: 12px 0 0; color: #b7c6d6 }
+#preview .bar { min-height: 56px }
+#preview h3 { margin-top: 7px }
+#preview .tag { font-size: 11px }
+#preview .grid { grid-template-columns: .9fr 1.1fr }
+pre { font-size: 13px; color: #b7c6d6; margin: 10px 0 0; border: 1px solid var(--line); tab-size: 2 }
+pre .key { color: #9bceff }
+pre .string { color: #85e6cb }
+pre .number { color: #ffd18b }
+@media(max-width:800px) {
+  #preview .grid { grid-template-columns: 1fr }
+  #preview .events-panel { order: 2 }
+  pre { padding: 10px }
+}
 </style>
 </head>
 <body>
@@ -794,7 +814,50 @@ dialog p {
 <div class="tools"><span class="status">Offline</span><button class="quiet" id="help"><i data-icon="help"></i>Guide</button></div>
 </nav></header>
 <main class="wrap">
-<noscript>Enable JavaScript to explore these built-in samples offline.</noscript>
+<!-- preview start --><section id="preview">
+<div class="title"><h1>Evidence inspector</h1>
+<p>Static preview · Open in a browser with JavaScript for all four samples.</p></div>
+<div class="panel hero info"><div class="tag">Synthetic mission log</div>
+<div class="inline name"><h2>Cascade 07</h2><span class="pill good">Completed</span></div>
+<dl class="metrics"><div><dt>Chain integrity</dt><dd class="good">Consistent</dd></div>
+<div><dt>Sample checkpoint</dt><dd class="good">Matched</dd></div>
+<div><dt>Records</dt><dd>10</dd></div><div><dt>Duration</dt><dd>30 s</dd></div></dl>
+<p class="caption">Precomputed checks · No authorization granted</p></div>
+<div class="grid"><section class="panel events-panel">
+<div class="head bar"><h2>Timeline</h2><span class="label">UTC</span></div>
+<div class="events"><div class="row"><span class="node">01</span><time>14:32:00</time><strong>Mission started</strong><span class="good">✓</span></div>
+<div class="row"><span class="node">02</span><time>14:32:01</time><strong>Home check · pre-arm</strong><span class="good">✓</span></div>
+<div class="row" aria-current="step"><span class="node">03</span><time>14:32:02</time><strong>Takeoff started</strong><span class="good">✓</span></div>
+<div class="row"><span class="node">04</span><time>14:32:03</time><strong>Home check · post-arm</strong><span class="good">✓</span></div>
+<div class="row"><span class="node">05</span><time>14:32:09</time><strong>Takeoff completed</strong><span class="good">✓</span></div>
+<div class="row"><span class="node">06</span><time>14:32:10</time><strong>Hold started</strong><span class="good">✓</span></div>
+<div class="row"><span class="node">07</span><time>14:32:20</time><strong>Hold completed</strong><span class="good">✓</span></div>
+<div class="row"><span class="node">08</span><time>14:32:21</time><strong>Landing started</strong><span class="good">✓</span></div>
+<div class="row"><span class="node">09</span><time>14:32:29</time><strong>Landing completed</strong><span class="good">✓</span></div>
+<div class="row"><span class="node">10</span><time>14:32:30</time><strong>Mission completed</strong><span class="good">✓</span></div></div></section>
+<section class="panel"><div class="head bar"><h2>Record details</h2>
+<span class="tag">Line 03 / 10</span></div>
+<div class="view"><div class="index">14:32:02 UTC</div>
+<h3>Takeoff started</h3>
+<p>The recorded request specifies a target altitude of 5 m above home.</p>
+<div class="label">Formatted JSON</div><pre>{
+  <span class="key">"chain_version"</span>: <span class="string">"nightjar-audit-v1"</span>,
+  <span class="key">"details"</span>: {
+    <span class="key">"action"</span>: {
+      <span class="key">"altitude_m"</span>: <span class="number">5.0</span>,
+      <span class="key">"type"</span>: <span class="string">"takeoff"</span>
+    },
+    <span class="key">"executor"</span>: <span class="string">"mavsdk"</span>,
+    <span class="key">"sequence"</span>: <span class="number">1</span>
+  },
+  <span class="key">"event"</span>: <span class="string">"action_started"</span>,
+  <span class="key">"mission_id"</span>: <span class="string">"a1b2c3d4-e5f6-7890-abcd-ef1234567890"</span>,
+  <span class="key">"previous_sha256"</span>: <span class="string">"f889de85b026e9f48298e77b0aecaa873852315103168d44efd04c2f7d14214d"</span>,
+  <span class="key">"record_sha256"</span>: <span class="string">"e71568bd768a94407b84f3f23835fdb5d79d4395048040c066abc5d64cbee77e"</span>,
+  <span class="key">"timestamp_utc"</span>: <span class="string">"2026-12-12T14:32:02+00:00"</span>
+}</pre>
+</div></section></div></section><!-- preview end -->
+<div id="interactive">
 <div class="head title">
 <div><h1>Evidence inspector</h1><p>Explore synthetic audit logs and precomputed integrity checks.</p></div>
 <div class="tools">
@@ -827,6 +890,7 @@ dialog p {
 </div>
 <button class="mobile quiet" id="back"><i data-icon="up"></i>Back to timeline</button>
 </section>
+</div>
 </div>
 <footer class="head"><span>Simulation only · Built-in samples · Read-only</span><span>No authorization or execution available</span></footer>
 </main>
@@ -1072,6 +1136,22 @@ function copyButton(text, label) {
 function hashItem(label, value) {
   return el("div", "", el("div", "head", label, copyButton(value, label)), el("code", "", value));
 }
+// Tokenize the formatted sample. Never interpret record strings as markup.
+function prettyRecord(record) {
+  const pre = el("pre", "");
+  const text = JSON.stringify(record, null, 2);
+  const tokens = /"(?:[^"\\]|\\.)*"|[-+0-9.eE]+|true|false|null/g;
+  let cursor = 0;
+  for (const match of text.matchAll(tokens)) {
+    const value = match[0];
+    const end = match.index + value.length;
+    const cls = text[end] === ":" ? "key" : value.startsWith('"') ? "string" : "number";
+    pre.append(text.slice(cursor, match.index), el("span", cls, value));
+    cursor = end;
+  }
+  pre.append(text.slice(cursor));
+  return pre;
+}
 function renderDetail() {
   const r = records[selected],
     d = r.details,
@@ -1090,7 +1170,7 @@ function renderDetail() {
         "Formatted JSON",
         copyButton(samples[scenario].rows[selected], "original JSON line"),
       ),
-      el("pre", "", JSON.stringify(r, null, 2)),
+      prettyRecord(r),
     );
     return;
   }
@@ -1163,6 +1243,7 @@ $("back").onclick = () => {
 $("help").onclick = () => $("guide").showModal();
 $("close").onclick = () => $("guide").close();
 loadSample(0);
+document.documentElement.classList.add("ready");
 // Decorative wireframe landscape. No position or telemetry is plotted.
 const canvas = $("terrain");
 function terrain() {

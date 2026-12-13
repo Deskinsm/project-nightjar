@@ -3,6 +3,8 @@
 import hashlib
 import io
 import json
+import re
+from html import escape
 from pathlib import Path
 from uuid import UUID
 
@@ -126,10 +128,78 @@ def fixtures():
     return [clean, sample(replay(), False), sample(flight(True)), {"rows": changed, "failed": 3}]
 
 
+def preview(sample):
+    """Render one sample in plain HTML for read-only viewers without scripting."""
+    records = [json.loads(line) for line in sample["rows"]]
+    selected = records[2]
+    action = selected["details"]["action"]
+    names = {
+        "mission_started": "Mission started",
+        "mission_completed": "Mission completed",
+        "home_check": "Home check",
+    }
+    events = []
+    for i, record in enumerate(records, 1):
+        event = record["event"]
+        details = record["details"]
+        if event.startswith("action_"):
+            kind = details.get("action_type") or details["action"]["type"]
+            label = ("Landing" if kind == "land" else kind.capitalize()) + " " + event[7:]
+        elif event == "home_check":
+            label = "Home check · " + details["phase"].replace("_", "-")
+        else:
+            label = names[event]
+        current = ' aria-current="step"' if i == 3 else ""
+        events.append(
+            f'<div class="row"{current}><span class="node">{i:02}</span>'
+            f"<time>{escape(record['timestamp_utc'][11:19])}</time>"
+            f'<strong>{escape(label)}</strong><span class="good">✓</span></div>'
+        )
+
+    # Escape all content, including string tokens, before adding color.
+    def color(match):
+        token = match[0]
+        kind = (
+            "key"
+            if match.string[match.end() :].startswith(":")
+            else ("string" if token.startswith('"') else "number")
+        )
+        return f'<span class="{kind}">{token}</span>'
+
+    text = escape(json.dumps(selected, indent=2), quote=False)
+    pretty = re.sub(r'"(?:[^"\\]|\\.)*"|[-+0-9.eE]+|true|false|null', color, text)
+    timeline = "\n".join(events)
+    return f"""<section id="preview">
+<div class="title"><h1>Evidence inspector</h1>
+<p>Static preview · Open in a browser with JavaScript for all four samples.</p></div>
+<div class="panel hero info"><div class="tag">Synthetic mission log</div>
+<div class="inline name"><h2>Cascade 07</h2><span class="pill good">Completed</span></div>
+<dl class="metrics"><div><dt>Chain integrity</dt><dd class="good">Consistent</dd></div>
+<div><dt>Sample checkpoint</dt><dd class="good">Matched</dd></div>
+<div><dt>Records</dt><dd>{len(records)}</dd></div><div><dt>Duration</dt><dd>30 s</dd></div></dl>
+<p class="caption">Precomputed checks · No authorization granted</p></div>
+<div class="grid"><section class="panel events-panel">
+<div class="head bar"><h2>Timeline</h2><span class="label">UTC</span></div>
+<div class="events">{timeline}</div></section>
+<section class="panel"><div class="head bar"><h2>Record details</h2>
+<span class="tag">Line 03 / {len(records)}</span></div>
+<div class="view"><div class="index">{escape(selected["timestamp_utc"][11:19])} UTC</div>
+<h3>Takeoff started</h3>
+<p>The recorded request specifies a target altitude of {action["altitude_m"]:g} m above home.</p>
+<div class="label">Formatted JSON</div><pre>{pretty}</pre>
+</div></section></div></section>"""
+
+
 if __name__ == "__main__":
     before, rest = HTML.read_text(encoding="utf-8").split("<!-- fixture start -->")
     after = rest.split("<!-- fixture end -->")[1]
-    data = json.dumps(fixtures(), separators=(",", ":")).replace("<", r"\u003c")
+    samples = fixtures()
+    prefix = before.split("<!-- preview start -->")[0]
+    suffix = before.split("<!-- preview end -->")[1]
+    before = (
+        prefix + "<!-- preview start -->" + preview(samples[0]) + "<!-- preview end -->" + suffix
+    )
+    data = json.dumps(samples, separators=(",", ":")).replace("<", r"\u003c")
     HTML.write_text(
         before
         + '<!-- fixture start --><script id="samples" type="application/json">'

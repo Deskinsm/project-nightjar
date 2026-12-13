@@ -6,7 +6,7 @@ Nightjar is a simulation-only research project about separating AI proposals fro
 
 **Start with [Nightjar Observatory](clients/atak-plugin/offline-demo.html):** Download the HTML file and open it locally. It uses three fictional report-export examples to show why a policy result is not an approval. It never connects to a service or carries out a request.
 
-**[Open the Evidence Inspector prototype](clients/observatory/inspector.html)** by downloading the raw HTML file and opening it in a browser with JavaScript enabled. Choose **Show edit** to see how a changed altitude affects line 3, then **View original** to compare. The replay and failure samples show how a consistent log can record a refusal or a failed mission.
+**[Open the Evidence Inspector prototype](clients/observatory/inspector.html)** by downloading the raw HTML file and opening it in a browser with JavaScript enabled. Script-free viewers show a static mission timeline and one expanded JSON record. Choose **Show edit** to see how a changed altitude affects line 3, then **View original** to compare. The replay and failure samples show how a consistent log can record a refusal or a failed mission.
 
 All four cases are synthetic. The inspector displays the Python verifier's saved results offline. It cannot import files, verify live evidence, authorize requests or execute missions. For real logs use [the offline CLI verifier](#verify-audit-evidence-offline). To refresh the embedded samples after an editable install, run `python clients/observatory/samples.py` from the repository root.
 

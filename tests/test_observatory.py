@@ -21,3 +21,26 @@ def test_bundled_samples_match_verifier(monkeypatch):
     assert json.loads(failed["rows"][-1])["details"]["recovery_status"] == "landing_confirmed"
     assert "connect-src 'none'" in html
     assert "<script src=" not in html
+
+
+def test_static_preview_matches_completed_mission(monkeypatch):
+    monkeypatch.chdir(CLIENT.parents[1])
+    build = runpy.run_path(str(CLIENT / "samples.py"))
+    html = (CLIENT / "inspector.html").read_text(encoding="utf-8")
+    preview = html.split("<!-- preview start -->")[1].split("<!-- preview end -->")[0]
+    assert preview == build["preview"](build["fixtures"]()[0])
+    assert preview.count('class="row"') == 10
+    assert "altitude_m" in preview and "Takeoff started" in preview
+    assert "<script" not in preview
+
+
+def test_observatory_uses_nightjar_mark():
+    from xml.etree import ElementTree
+
+    logo = ElementTree.parse(CLIENT.parents[1] / "docs/assets/nightjar.svg").getroot()
+    page = (CLIENT / "inspector.html").read_text(encoding="utf-8")
+    inline = ElementTree.fromstring(
+        "<svg " + page.split("<svg ", 1)[1].split("</svg>")[0] + "</svg>"
+    )
+    assert logo.attrib["viewBox"] == inline.attrib["viewBox"]
+    assert [path.attrib for path in logo] == [path.attrib for path in inline]
