@@ -1,5 +1,7 @@
 # PX4 acceptance procedure
 
+**Legacy v1 only.** Phase 4B uses `scripts/acceptance_v1.py` for the success and replay fixtures. These results cannot establish supervised v2 dispatch.
+
 The Phase 1 acceptance evidence was produced on commit `52d6a14` by `scripts/px4_acceptance_harness.py` against PX4 SIH (`sihsim_quadx`).
 
 ## What the harness proves

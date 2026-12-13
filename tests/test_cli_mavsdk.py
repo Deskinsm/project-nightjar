@@ -1,6 +1,9 @@
+"""Legacy v1 fixture launcher regression tests, isolated from normal run."""
+
 from __future__ import annotations
 
 import json
+import runpy
 import sys
 import time
 from pathlib import Path
@@ -11,7 +14,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 import nightjar.mavsdk_executor as mav
 from nightjar.approval import ApprovalError, build_approval_payload, sign_approval
-from nightjar.cli import load_mission, main
+from nightjar.cli import load_mission
 from nightjar.executor import ExecutionResult
 from nightjar.home import snapshot_from_telemetry
 from nightjar.policy import PolicyLimits
@@ -91,7 +94,9 @@ def run_mavsdk_cli(
             str(nonce_db),
         ],
     )
-    return main()
+    return runpy.run_path(
+        str(Path(__file__).resolve().parents[1] / "scripts" / "acceptance_v1.py")
+    )["main"]()
 
 
 def test_mavsdk_successful_dispatch_and_replay_rejection(

@@ -1,9 +1,11 @@
-"""Isolated v2 verification and nonce reservation. No dispatch or CLI integration."""
+"""Registry-backed v2 verification and nonce reservation. No dispatch."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from time import time
 from typing import Literal
 from uuid import UUID
@@ -22,10 +24,12 @@ from nightjar.authorization import ApprovalPolicyError
 from nightjar.home import FRAME_ID, SOURCE_TELEMETRY
 from nightjar.key_registry import (
     OfflineRegistry,
+    Pin,
     RegistryError,
     _connection,
     _immediate,
     _read,
+    _transaction,
     fingerprint,
 )
 from nightjar.models import Mission
@@ -70,7 +74,7 @@ def unique_fields(pairs: list[tuple]) -> dict:
     return result
 
 
-def _parse(data: bytes) -> EnvelopeV2:
+def parse_approval(data: bytes) -> EnvelopeV2:
     if not isinstance(data, bytes) or len(data) > 8192:
         raise ApprovalError("Expected at most 8192 bytes of approval JSON")
     try:
@@ -83,17 +87,23 @@ def _parse(data: bytes) -> EnvelopeV2:
 
 def inspect_signature(data: bytes, archived_key: Ed25519PublicKey) -> None:
     """Check historical signature and fingerprint only, even for expired or retired keys."""
-    envelope = _parse(data)
+    envelope = parse_approval(data)
     if fingerprint(archived_key) != envelope.payload.key_id:
         raise ApprovalError("Archived key mismatch")
     verify_signature(envelope.payload, envelope.signature_b64, archived_key)
 
 
-def _active(registry: OfflineRegistry, db: sqlite3.Connection, payload: PayloadV2) -> bytes:
+def _active(
+    registry: OfflineRegistry,
+    db: sqlite3.Connection,
+    payload: PayloadV2,
+    session: tuple[Pin, UUID] | None = None,
+) -> bytes:
     control = registry._load()
     pin = control.current
     if (
         not control.enabled
+        or (session is not None and (pin, control.enable_id) != session)
         or pin.key_id != payload.key_id
         or str(pin.installation_id) != payload.installation_id
         or _read(db) != pin
@@ -144,13 +154,14 @@ def reserve_approval(
     mission: Mission,
     limits: PolicyLimits,
     expected_executor: str,
+    session: tuple[Pin, UUID] | None = None,
 ) -> PayloadV2:
     """Validate against trusted local state and spend once. Never dispatch."""
-    envelope = _parse(data)
+    envelope = parse_approval(data)
     payload = envelope.payload
     with _connection(registry.database) as db:
         with registry._locked():
-            raw = _active(registry, db, payload)
+            raw = _active(registry, db, payload, session)
         verify_approval(
             envelope=envelope,
             public_key=Ed25519PublicKey.from_public_bytes(raw),
@@ -164,7 +175,33 @@ def reserve_approval(
 
         # Same order as administration. Keep controls stable through COMMIT.
         with registry._locked(), _immediate(db):
-            if _active(registry, db, payload) != raw:
+            if _active(registry, db, payload, session) != raw:
                 raise RegistryError("Active key changed")
             _reserve(db, payload)
     return payload
+
+
+@contextmanager
+def confirmed_reservation(
+    registry: OfflineRegistry, payload: PayloadV2, session: tuple[Pin, UUID]
+) -> Iterator[tuple[Pin, UUID]]:
+    """Recheck a just-committed reservation under registry writer exclusion."""
+    with registry._locked():
+        with _transaction(registry.database) as db:
+            _active(registry, db, payload, session)
+            rows = db.execute(
+                """SELECT mission_sha256,policy_sha256,executor,expires_at_unix,key_id
+                   FROM consumed_approvals WHERE nonce=? LIMIT 2""",
+                (payload.nonce,),
+            ).fetchall()
+            if rows != [
+                (
+                    payload.mission_sha256,
+                    payload.policy_sha256,
+                    payload.executor,
+                    payload.expires_at_unix,
+                    payload.key_id,
+                )
+            ]:
+                raise RegistryError("Reservation mismatch")
+        yield session

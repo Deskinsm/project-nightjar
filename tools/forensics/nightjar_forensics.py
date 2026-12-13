@@ -25,6 +25,8 @@ KNOWN_REASON_CODES = frozenset(
         "approval_invalid",
         "approval_replay",
         "nonce_store_error",
+        "admission_closed",
+        "executor_disabled",
         "unsupported_action",
         "mavsdk_policy_rejected",
         "home_unavailable",

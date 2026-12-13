@@ -1,11 +1,9 @@
 # Proposal 001 · Approval key custody and rotation
 
-**Status — Phase 4A isolated admission supervisor.** Single-host software simulation only.
-The [administrator API](#offline-administrator-api) is isolated from normal runs.
-The [v2 reservation API](#isolated-v2-reservation) is also isolated.
-The [supervisor model](#isolated-admission-supervisor) has no command channel.
-Live admission controls and migration remain design work. This addresses T5, T6 and T17 in the
-[threat model](threat-model.md). PR #29 already covers the policy recheck in T4. The baseline is `a51a8ef`.
+**Status — Phase 4B supervised dry runs.** Single-host software simulation only.
+[Supervised dry runs](#supervised-dry-runs) use the offline administrator's
+registry and v2 reservations. Simulator dispatch remains disabled in normal
+runs. See T5, T6 and T17 in the [threat model](threat-model.md).
 
 ## Decision for the first version
 
@@ -15,10 +13,9 @@ is no grace period. Re-reviewing a short-lived simulation approval is cheaper
 than maintaining two simultaneous signing authorities. Keep retired public
 keys for historical review. Never let historical verification dispatch a mission.
 
-Today `run` accepts a caller-selected `--public-key-file` and `--nonce-db`.
-A signature proves possession relative to the supplied key. The current CLI
-depends on its caller to choose both the right key and the right replay history.
-Adding a signed identifier alone leaves that dependency intact.
+The former CLI let the caller select both a key and replay history.
+Normal `run` now rejects `--public-key-file` and `--nonce-db`. The trusted
+host owns the registry, expected pin, enabled session and policy.
 
 | Role | Responsibility | Material |
 | --- | --- | --- |
@@ -297,7 +294,7 @@ supports offline registry operations only. It has no command channel.
 Each row belongs to its earliest required phase. Repeat earlier tests at
 cutover. Add the applicable interprocess lock and stop tests to the existing
 `windows-audit` CI job alongside Linux coverage. Phase 1 needs no MAVSDK
-adapter. Keep normal runtime behavior unchanged until Phase 4 passes.
+adapter. Phase 4B cuts over dry runs first and disables ordinary MAVSDK dispatch during migration.
 
 | Phase | Test | Required result |
 | --- | --- | --- |
@@ -341,9 +338,7 @@ adapter. Keep normal runtime behavior unchanged until Phase 4 passes.
 ## Offline administrator API
 
 Phase 1 provides `nightjar.key_registry.OfflineRegistry` for fresh, disposable
-simulation installations. There is no new CLI command. The current run path
-still uses the caller's key and replay database. Do not point it at this
-registry. Keep the launcher disabled and workers drained for all operations.
+simulation installations. Drain workers and close admission before maintenance.
 
 Prepare two separate absolute directories owned by the administrator with
 mode 0700 on local POSIX storage. Use canonical paths under trusted ancestors.
@@ -446,8 +441,7 @@ within a generation. Never restore live authority from a backup.
 For offline review, `inspect_signature(data, archived_key)` checks the v2
 signature and fingerprint against a separately retained public key. It
 returns nothing and ignores current enrollment, policy and time. Keep
-legacy evidence with its original verifier. Normal CLI behavior remains
-unchanged until Phase 4.
+legacy evidence with its original verifier.
 
 
 ## Offline key generation
@@ -508,8 +502,7 @@ must fail without reducing the work factor.
 ## Offline human approval
 
 Use the same POSIX environment and `keygen` extra as [offline key generation](#offline-key-generation).
-This produces a signed v2 envelope for isolated verification. **The current
-`nightjar run` cannot consume v2.** Do not convert it or remove fields.
+Only v2 dry-run envelopes can be submitted to the supervised host. Do not convert envelopes or remove fields.
 The command has no access requirement for the administrator account or
 registry. Signing does not reserve a nonce or contact a simulator.
 
@@ -562,7 +555,7 @@ Phase 4 must enforce dispatch timing and replace the old authorization path.
 
 `nightjar.supervisor.Supervisor` is a single-host concurrency model. It has
 no listener, CLI, simulator adapter or execution authority. Use disposable
-state. No existing run path honors this stop yet. The trusted host owns the
+state. The dry-run host below extends this model. The trusted host owns the
 only supervisor instance and authenticates administrative requests before
 calling it. Never expose the object or its methods to workers. Authentication,
 process isolation and exclusive command-channel ownership still need
@@ -627,9 +620,90 @@ result consumes the slot. A late, duplicate, expired or superseded result
 cannot increment the synthetic handoff counter. A stop cannot undo an
 increment that already won. No permit is returned or queued for later use.
 
-Phase 4B must bind the result to actual registry-backed authorization and
-remove legacy dispatch alternatives. Phase 4C must demonstrate a bounded
-adapter handoff, fresh checks before each command, independent recovery and
-stop ordering in the simulator. A counter test alone establishes none of
-those adapter properties. Windows tests use control doubles because the
-offline registry requires POSIX administrator permissions.
+## Supervised dry runs
+
+Use a disposable POSIX installation with one trusted account. All processes
+running as that account are trusted. The local socket provides no isolation
+against account compromise. The CLI accepts only a proposal and an approval
+for dry runs. It cannot enable, stop or administer the host. There is no
+auto-start or fallback to v1. Windows and ordinary MAVSDK runs fail closed.
+
+Create `.nightjar` with mode 0700 in the effective user's account home
+(from the system password database). Use a local filesystem outside Git
+with trusted ancestors and no symlinks. The fixed name is `dry-run.sock`.
+An existing socket blocks startup. Investigate stale sockets with all hosts
+stopped. Never remove another listener's socket. If binding reports a path
+too long, use an account with a shorter home directory. The limit applies
+to the encoded path including the socket name. Changing `HOME` has no effect.
+
+Both ends check the peer's effective user ID on Linux and on runtimes with
+`getpeereid()`. A mismatch or credential read failure closes the connection
+before processing a proposal. Other POSIX systems rely on directory protections.
+Keep owner-only permissions on every platform.
+
+In a trusted Python process use the provisioned `registry` above and the
+independently retained active `expected_pin`. Follow the stop and restart
+procedure above, including a new explicit operator decision before enable.
+
+```python
+from nightjar.supervised_run import DryRunHost, listener
+
+host = DryRunHost(registry)
+saved = host.publish_stop(host.stop())
+if not saved.durable:
+    raise RuntimeError("Reconcile the stop before continuing")
+```
+
+After reconciling and authorizing a fresh session, serve one request.
+Keep `host.stop()` available to the trusted controller on a separate thread
+during service. A stop closes admission even when the listener is waiting.
+Close the listener before changing sessions.
+
+```python
+registry.enable(expected_pin)
+if not host.enable(saved, expected_pin):
+    raise RuntimeError("Admission closed")
+try:
+    with listener(host, saved) as serve:
+        serve()
+finally:
+    receipt = host.publish_stop(host.stop())
+    if not receipt.durable:
+        raise RuntimeError("Stop publication unconfirmed")
+```
+
+From a second terminal, submit the signed proposal while the host listens.
+
+```sh
+nightjar run missions/example_mission.json --executor dry-run --approval-file approval.json
+```
+
+The host reads at most 64 KiB of mission data and 8 KiB of approval plus a
+four-byte big-endian mission length. It parses both independently, verifies
+the signature and bindings, and spends the nonce under the original pin and
+enable UUID. Before admitting the dry run it checks the committed row, fresh
+registry session, pending request, stop state and both deadlines. The gate
+covers only the in-memory decision. Audit writes for an admitted simulation
+can finish after a stop. A concurrent stop can leave a spent nonce without
+admission. Never refund it. A missing reply after submission means unknown
+outcome (exit 5). Inspect host evidence and obtain a fresh approval as needed.
+
+### Recovering from admission_closed
+
+For exit 4, check the host ledger. If it reports `admission_closed`
+(“Supervised admission unavailable”), check the stop state, registry pin and
+peer identity. Each listener captures one session. A registry stop followed
+by re-enable, even with the same key, invalidates that session. Close the old
+listener and repeat the stop, durable publication and explicit enable steps
+above with the independently confirmed pin. Start a new listener using the
+fresh receipt. The same host process can be reused. Restarting the process
+alone never reopens admission. Check for a spent nonce before resubmitting.
+
+Registry lock contention of about one second can invalidate the session.
+Drain requests before maintenance and repeat stop, publication and explicit
+enable after a session closes. The legacy `scripts/acceptance_v1.py` launcher
+is confined to repository test fixtures. Its results are historical protocol
+checks only. Phase 4C must retire caller-selected v1 authorization inside `MavsdkExecutor`
+itself and provide bounded adapter handoff, fresh command
+checks, independent recovery and stop ordering. Phase 4D needs new acceptance
+evidence. No simulator commands are issued by this host.

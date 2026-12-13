@@ -31,10 +31,9 @@ Nightjar is intentionally divided into four trust layers:
 3. **Authorization**: verifies a mission-bound Ed25519 approval and atomically consumes its nonce.
 4. **Executor**: receives only validated and policy-approved missions through narrowly defined execution boundaries. Signed execution paths additionally require explicit cryptographic authorization.
 
-The current repository contains two execution paths that share the same authorization boundary:
-
-- **Signed dry-run path:** deterministic policy, mission-bound Ed25519 authorization, replay protection, and dry-run execution.
-- **Restricted PX4 simulation path:** the same signed authorization and policy checks, followed by a constrained MAVSDK executor supporting takeoff, hold, and land. Approval consumption occurs inside the executor so unsupported actions are rejected before the nonce is spent.
+**Phase 4B changes normal execution.** The installed CLI supports supervised
+v2 dry runs on POSIX. The repository keeps the v1 PX4 simulation fixtures in
+a separate acceptance launcher. Normal MAVSDK runs are disabled pending 4C.
 
 Nightjar remains a research and simulation project. It has **not** controlled a physical aircraft.
 
@@ -96,7 +95,7 @@ pip install -e ".[dev]"
 pytest
 nightjar validate missions/example_mission.json
 ```
-For an offline Ed25519 key pair on POSIX, see the [key generation guide](docs/key-custody.md#offline-key-generation). The [human review guide](docs/key-custody.md#offline-human-approval) explains how to sign a v2 proposal with `nightjar approve`. Enrollment is separate. The current `run` command cannot consume v2 approvals.
+For an offline Ed25519 key pair on POSIX, see the [key generation guide](docs/key-custody.md#offline-key-generation). The [human review guide](docs/key-custody.md#offline-human-approval) explains how to sign a v2 proposal with `nightjar approve`. Enrollment is separate. See [supervised dry runs](docs/key-custody.md#supervised-dry-runs) for host setup.
 
 ### Optional PX4/MAVSDK simulation support
 
@@ -117,12 +116,19 @@ The restricted MAVSDK executor currently supports only `takeoff`, `hold`, and `l
 
 Aggregate policy controls include total hold time, total horizontal travel, total `goto` actions, and total mission action count.
 
-`nightjar run` requires a signed, mission-bound approval envelope. The approval binds the mission hash, policy hash, executor, validity window, and nonce. A successfully verified approval is consumed exactly once.
+With the trusted host listening, submit the exact proposal reviewed by the signer.
 
-Supported executors:
+```sh
+nightjar run missions/example_mission.json --executor dry-run --approval-file approval.json
+```
 
-- `dry-run`: verifies and consumes the approval, then simulates the mission without contacting a vehicle.
-- `mavsdk`: passes the approval, trusted public key, nonce store, and policy limits into the restricted `MavsdkExecutor`. Capability and policy checks occur before the nonce is consumed. The default endpoint is the loopback PX4 simulation address (`udpin://127.0.0.1:14540`).
+The host verifies a v2 approval against its enrolled key and policy, spends the
+nonce in the installation registry and rechecks admission before logging the
+simulation. Caller-selected keys and nonce databases are no longer accepted.
+An unavailable host or a request for MAVSDK returns exit 4 for an otherwise
+valid request. An uncertain response returns 5. Check evidence before retrying.
+
+### Legacy PX4 acceptance only
 
 A restricted simulation mission containing only takeoff, hold, and land is provided at `missions/mavsdk_simulation_mission.json`. The existing `example_mission.json` includes `return_home`, which the MAVSDK executor rejects.
 
@@ -138,7 +144,7 @@ The restricted `MavsdkExecutor`:
 
 Approval consumption for the MAVSDK path happens inside the executor before any connection or flight attempt. If the connection or flight later fails, the approval has already been consumed even though the CLI only prints “Signed approval verified and consumed.” after a successful completion. A failed run (exit code 5) still spends the nonce; retries require a fresh signed approval.
 
-The signed CLI path and the restricted MAVSDK executor are now connected for this limited simulation surface.
+The acceptance launcher is separate from supervised admission.
 
 The repository does not include a private signing key or reusable approval envelope. Tests generate ephemeral Ed25519 keys in temporary directories.
 
@@ -163,7 +169,7 @@ See [the chain format and limits](docs/project-record.md#audit-chain-verificatio
 
 ## PX4 acceptance harness
 
-A repeatable acceptance check lives at `scripts/px4_acceptance_harness.py`. It generates ephemeral keys, issues fresh approvals, invokes the actual CLI (or an acceptance-only adapter for the failure case), and writes a reviewable evidence bundle. Private keys stay in a temporary directory and are never copied into the bundle. The mission, approvals, and public key are preserved.
+A repeatable acceptance check lives at `scripts/px4_acceptance_harness.py`. It generates ephemeral keys, issues fresh approvals, invokes the legacy v1 fixture launcher (or the failure adapter), and writes a reviewable evidence bundle. Private keys stay in a temporary directory and are never copied into the bundle. The mission, approvals, and public key are preserved.
 
 Prerequisites:
 
@@ -198,7 +204,7 @@ Acceptance uses a fresh PX4 boot before the recovery scenario. Set `NIGHTJAR_PX4
 
 The authorized simulation path has been demonstrated against PX4 software simulation on commit `52d6a14`:
 
-- Signed CLI mission completes with telemetry-confirmed landing
+- Legacy v1 acceptance mission completes with telemetry-confirmed landing
 - Replayed approval is rejected before another connection
 - An injected airborne failure triggers landing recovery and preserves the original error
 

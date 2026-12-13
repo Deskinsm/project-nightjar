@@ -84,6 +84,11 @@ A rejected policy decision prevents execution.
 
 ### CLI rejection ledger
 
+In [Phase 4B](key-custody.md#supervised-dry-runs), the CLI logs local
+refusals and the host logs its own decisions in its audit directory.
+A lost response is an unknown outcome (exit 5) and creates no extra denial.
+The MAVSDK-specific codes below remain for legacy acceptance only.
+
 After argument parsing, `nightjar validate` and `nightjar run` append one
 `mission_rejected` event per refused request to `rejections.jsonl` in the
 default audit directory. On Windows this is normally
@@ -96,7 +101,7 @@ Validation refusals are distinguishable from attempts to run a mission.
 | 1 | `policy_violation` |
 | 2 | `mission_load_error` |
 | 3 | `authorization_load_error` |
-| 4 | `approval_invalid`, `approval_replay`, `nonce_store_error`, `unsupported_action`, `mavsdk_policy_rejected` |
+| 4 | `admission_closed`, `executor_disabled`, `approval_invalid`, `approval_replay`, `nonce_store_error`, `unsupported_action`, `mavsdk_policy_rejected` |
 | 6 | `home_unavailable` |
 | 7 | `home_mismatch` |
 
@@ -256,7 +261,7 @@ The executor:
 
 The default simulation endpoint uses `127.0.0.1`.
 
-The restricted MAVSDK executor is now reachable through the signed CLI via `--executor mavsdk`. Approval verification and nonce consumption occur inside the executor after capability and policy checks, so unsupported actions do not consume an approval.
+The restricted MAVSDK executor was reachable through the historical v1 CLI via `--executor mavsdk`. Approval verification and nonce consumption occur inside the executor after capability and policy checks, so unsupported actions do not consume an approval.
 
 ## Verified Milestones
 
@@ -311,7 +316,7 @@ A live CLI test demonstrated:
 3. Reusing the identical approval was rejected.
 4. The replay attempt returned exit code 4.
 
-## Current Development Snapshot
+## Historical v1 development snapshot
 
 Current branch:
 
@@ -383,7 +388,7 @@ Execution may begin only after the signed approval has been verified and atomica
 - Replay protection currently applies only to processes sharing the same SQLite database.
 - The nonce database is not replicated across executor hosts.
 - Audit checkpoints require separate trusted storage. Automatic external anchoring remains open.
-- The primary CLI authorizes the dry-run executor and the restricted MAVSDK executor (`takeoff` / `hold` / `land`).
+- The primary CLI admits only supervised dry runs. MAVSDK integration is pending.
 - No production key-management or key-rotation process exists.
 - Testing has used PX4 software simulation.
 - No hardware-in-the-loop testing has occurred.
@@ -415,7 +420,7 @@ Completed in this and prior milestones:
 - Telemetry-confirmed takeoff and landing in PX4 simulation
 - Bounded failure recovery after arming (telemetry-based disarm or landing, timeout, and cancellation handling)
 - Audit writes that are strict before takeoff acceptance and best-effort afterward, so an audit failure cannot interrupt an airborne recovery
-- Signed CLI dispatch to the restricted MAVSDK executor (takeoff / hold / land) with approval consumption inside the executor
+- Historical v1 CLI dispatch to the restricted MAVSDK executor (takeoff / hold / land) with approval consumption inside the executor
 - Exact authorized `PolicyLimits` instance passed into the MAVSDK executor
 
 Potential later work:
