@@ -79,7 +79,15 @@ def test_encrypted_round_trip(target, capsys, monkeypatch):
 
 @pytest.mark.parametrize(
     "answers",
-    [["", ""], [" ", " "], [SECRET, "other"], [SECRET, KeyboardInterrupt()], [EOFError()]],
+    [
+        ["", ""],
+        [" " * 12, " " * 12],
+        ["a", "a"],
+        ["é" * 11, "é" * 11],
+        [SECRET, "other"],
+        [SECRET, KeyboardInterrupt()],
+        [EOFError()],
+    ],
 )
 def test_bad_prompt(target, answers, monkeypatch, capsys):
     def answer(prompt):
@@ -162,9 +170,21 @@ def test_competing_creator(target, monkeypatch):
     assert not (target / "public.pem").exists()
 
 
-def test_failed_sync_reports_partial_state(target, monkeypatch, capsys):
+def test_twelve_characters_preserve_utf8(target, monkeypatch):
+    phrase = "é" * 11 + " "
+    monkeypatch.setattr(keygen.getpass, "getpass", lambda prompt: phrase)
+    assert keygen._prompt() == phrase.encode("utf-8")
+
+
+@pytest.mark.parametrize("fail_at", [1, 2])
+def test_failed_sync_reports_partial_state(target, monkeypatch, capsys, fail_at):
+    calls = 0
+
     def fail(fd):
-        raise OSError(SECRET)
+        nonlocal calls
+        calls += 1
+        if calls == fail_at:
+            raise OSError(SECRET)
 
     monkeypatch.setattr(keygen.os, "fsync", fail)
     monkeypatch.setattr(
@@ -173,4 +193,6 @@ def test_failed_sync_reports_partial_state(target, monkeypatch, capsys):
     assert cli.main() == 2
     out, err = capsys.readouterr()
     assert not out and SECRET not in err and "incomplete" in err
-    assert not (target / "private.pem").exists()
+    assert calls == fail_at
+    assert (target / "private.pem").exists()
+    assert not (target / "public.pem").exists()

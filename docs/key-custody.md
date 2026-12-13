@@ -35,7 +35,7 @@ controlled it requires a separate enrollment record.
 
 1. [Offline key generation](#offline-key-generation) creates a fresh Ed25519
    key on the approver's account. Require encrypted PKCS#8 PEM and two matching
-   nonempty passphrases entered on a private terminal. Never accept secrets
+   passphrases of at least 12 characters on a private terminal. Never accept secrets
    from arguments, environment variables or mission files. Review the profile
    below before merging or using persistent keys. Reject any export outside it.
 2. Create private material exclusively in an owner-controlled directory. Apply
@@ -463,12 +463,16 @@ mkdir -m 700 "$HOME/nightjar-keys"
 nightjar keygen --output-dir "$HOME/nightjar-keys/reviewer-01"
 ```
 
-Use a long unique passphrase. Input is UTF-8 and entered twice without echo.
+Use a long, unique passphrase of at least 12 Unicode code points. Enter it
+twice without echo. Whitespace-only input is rejected. Spaces in a valid
+passphrase are preserved exactly when encoding it as UTF-8.
 There is no recovery service. The destination must be new, absolute and
 free of symlinks. Its parent must be owned by the caller and private.
 The command checks each directory through an open descriptor, refuses
 Git worktrees with a .git marker and creates the bundle with mode 0700.
-Both files are created exclusively with mode 0600. A failed or interrupted
+Both files are created exclusively with mode 0600. The encrypted private
+file and its directory entry are synced before the public file is created.
+Wait for a successful exit and fingerprint before sharing. A failed or interrupted
 write can leave an incomplete directory. Quarantine it and start with a
 new name. Never enroll a key from a failed run. Windows fails closed
 until access control checks are available.

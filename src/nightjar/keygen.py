@@ -78,17 +78,23 @@ def _generate(password: bytes, generate) -> tuple[bytes, bytes, str]:
     )
 
 
+_MIN_CHARS = 12
+
+
 def _prompt() -> bytes:
     if not sys.stdin.isatty():
         raise ValueError
     with warnings.catch_warnings():
         # getpass must never fall back to echoed input.
         warnings.simplefilter("error", getpass.GetPassWarning)
-        first = getpass.getpass("New key passphrase: ").encode("utf-8")
+        first = getpass.getpass(f"New key passphrase (minimum {_MIN_CHARS} characters): ")
         second = getpass.getpass("Confirm passphrase: ").encode("utf-8")
-    if not first.strip() or b"\0" in first or not hmac.compare_digest(first, second):
+    if len(first) < _MIN_CHARS or not first.strip() or "\0" in first:
         raise ValueError
-    return first
+    password = first.encode("utf-8")
+    if not hmac.compare_digest(password, second):
+        raise ValueError
+    return password
 
 
 def _directory(stack: ExitStack, parent: int | None, name: str) -> int:
@@ -146,7 +152,7 @@ def run_keygen(path: Path) -> int:
     try:
         with ExitStack() as stack:
             parent = _parent(stack, path)
-            error = "Passphrase entry failed. Use a private terminal and matching nonempty values."
+            error = f"Use a private terminal and matching passphrases of at least {_MIN_CHARS} characters."
             # Check the optional provider before requesting a secret.
             from Cryptodome.PublicKey import ECC
 
@@ -161,8 +167,10 @@ def run_keygen(path: Path) -> int:
             info = os.fstat(directory)
             if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
                 raise ValueError
-            _write(directory, "public.pem", public)
             _write(directory, "private.pem", private)
+            # Persist the private directory entry before exposing the shareable half.
+            os.fsync(directory)
+            _write(directory, "public.pem", public)
             os.fsync(directory)
             os.fsync(parent)
     except ImportError:
