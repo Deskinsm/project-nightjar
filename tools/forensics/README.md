@@ -35,19 +35,10 @@ The ledger is never modified. `--json` writes a separate report file. It refuses
 
 ## Tests
 
-These tests are not collected by the default `pytest` invocation (`testpaths = ["tests"]` in `pyproject.toml`). Run them explicitly:
-
 ```bash
 python -m pytest tools/forensics/tests -q
 ```
 
+`pyproject.toml` includes `tools/forensics/tests` in `testpaths`, so the default `pytest` invocation and CI collect these tests as well.
+
 Synthetic fixtures live under `tools/forensics/tests/fixtures/` and are built with `nightjar.audit_chain.encode_record`.
-
-### CI note
-
-Making CI run these tests requires a one-line change outside `tools/forensics/` (either `testpaths` in `pyproject.toml` or an extra step in `.github/workflows/ci.yml`). That change is not included here. Options:
-
-1. Add `tools/forensics/tests` to `testpaths` in `pyproject.toml`.
-2. Add a CI step: `python -m pytest tools/forensics/tests`.
-
-Either is a small, explicit exception to the “no changes outside tools/forensics/” rule.
