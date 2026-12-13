@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from nightjar.approval import (
     ApprovalError,
-    SignedApproval,
+    ApprovalPayload,
     build_approval_payload,
     sign_approval,
 )
@@ -24,17 +24,18 @@ DEFAULT_HOME = snapshot_from_telemetry(
     captured_at="2026-01-01T00:00:00+00:00",
 )
 from nightjar.audit import write_audit_record
-from nightjar.authorization import verify_and_consume_approval
+from nightjar.key_registry import OfflineRegistry, fingerprint
 from nightjar.mavsdk_executor import (
-    MAVSDK_EXECUTOR_NAME,
     MavsdkExecutor,
     MavsdkExecutorError,
     MavsdkPolicyRejectedError,
+    SimulationHost,
     UnsupportedMavsdkActionError,
 )
 from nightjar.models import Mission
 from nightjar.policy import PolicyLimits
-from nightjar.replay import ApprovalReplayError, SQLiteNonceStore
+from nightjar.registry_approval import EnvelopeV2, PayloadV2, reserve_approval
+from nightjar.replay import ApprovalReplayError
 
 
 class FakeConnectionState:
@@ -86,13 +87,13 @@ class FakeAction:
     async def set_takeoff_altitude(self, altitude_m: float) -> None:
         self.calls.append(("set_takeoff_altitude", altitude_m))
 
-    async def arm(self) -> None:
+    async def acknowledge_arm(self) -> None:
         self.calls.append(("arm", None))
 
     async def disarm(self) -> None:
         self.calls.append(("disarm", None))
 
-    async def takeoff(self) -> None:
+    async def acknowledge_takeoff(self) -> None:
         self.calls.append(("takeoff", None))
 
     async def land(self) -> None:
@@ -101,6 +102,7 @@ class FakeAction:
 
 class FakeSystem:
     def __init__(self) -> None:
+        self.phase = "ground"
         self.calls: list[tuple[str, Any]] = []
         self.core = FakeCore()
         self.telemetry = FakeTelemetry()
@@ -118,7 +120,7 @@ def build_approval(
     executor: str = "mavsdk",
     nonce: str | None = None,
     home=DEFAULT_HOME,
-) -> SignedApproval:
+) -> tuple[Ed25519PrivateKey, ApprovalPayload]:
     payload = build_approval_payload(
         mission=mission,
         limits=limits or PolicyLimits(),
@@ -129,20 +131,40 @@ def build_approval(
         nonce=nonce,
     )
 
-    return sign_approval(private_key, payload)
+    return private_key, payload
 
 
 def build_executor(
     *,
+    requested: tuple[Ed25519PrivateKey, ApprovalPayload],
     private_key: Ed25519PrivateKey,
     tmp_path: Path,
+    system_factory,
     **kwargs: Any,
-) -> MavsdkExecutor:
-    return MavsdkExecutor(
-        public_key=private_key.public_key(),
-        nonce_store=SQLiteNonceStore(tmp_path / "approvals.sqlite3"),
-        **kwargs,
+) -> tuple[MavsdkExecutor, bytes]:
+    class TestExecutor(MavsdkExecutor):
+        def _simulation(self):
+            return system_factory()
+
+    admin, state = tmp_path / "admin", tmp_path / "state"
+    for directory in (admin, state):
+        directory.mkdir(mode=0o700)
+    registry = OfflineRegistry(admin, state / "registry.db")
+    pub = private_key.public_key()
+    pin = registry.provision(pub, confirmed=fingerprint(pub), operator="test")
+    host = SimulationHost(registry)
+    saved = host.publish_stop(host.stop())
+    registry.enable(pin)
+    assert host.enable(saved, pin)
+    signer, body = requested
+    payload = PayloadV2(
+        **body.model_dump(),
+        approval_version="nightjar-approval-v2",
+        installation_id=str(pin.installation_id),
+        key_id=pin.key_id,
     )
+    signed = EnvelopeV2(payload=payload, signature_b64=sign_approval(signer, payload).signature_b64)
+    return TestExecutor(host, saved, **kwargs), signed.model_dump_json().encode()
 
 
 def test_supported_mission_executes_against_fake_system(tmp_path) -> None:
@@ -169,7 +191,8 @@ def test_supported_mission_executes_against_fake_system(tmp_path) -> None:
         mission=mission,
     )
 
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=lambda: drone,
@@ -185,7 +208,7 @@ def test_supported_mission_executes_against_fake_system(tmp_path) -> None:
     assert result.completed is True
     assert result.log_path.exists()
     assert drone.calls == [
-        ("connect", "udpin://127.0.0.1:14540"),
+        ("connect", "memory://nightjar"),
         ("set_takeoff_altitude", 5.0),
         ("arm", None),
         ("takeoff", None),
@@ -218,7 +241,8 @@ def test_policy_rejection_happens_before_system_creation(tmp_path) -> None:
         mission=mission,
     )
 
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=system_factory,
@@ -258,7 +282,8 @@ def test_unsupported_action_happens_before_system_creation(tmp_path) -> None:
         mission=mission,
     )
 
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=system_factory,
@@ -288,7 +313,7 @@ def test_vehicle_failure_is_audited(tmp_path) -> None:
     )
 
     class FailingAction(FakeAction):
-        async def arm(self) -> None:
+        async def acknowledge_arm(self) -> None:
             self.calls.append(("arm", None))
             raise RuntimeError("simulated arm failure")
 
@@ -301,7 +326,8 @@ def test_vehicle_failure_is_audited(tmp_path) -> None:
         mission=mission,
     )
 
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=lambda: drone,
@@ -371,7 +397,8 @@ def test_hold_waits_until_takeoff_altitude_is_reached(tmp_path) -> None:
         mission=mission,
     )
 
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=lambda: drone,
@@ -434,7 +461,8 @@ def test_takeoff_timeout_blocks_hold_and_is_audited(tmp_path) -> None:
         mission=mission,
     )
 
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=lambda: drone,
@@ -487,7 +515,8 @@ def test_invalid_signature_blocks_system_creation(tmp_path) -> None:
         factory_called = True
         raise AssertionError("MAVSDK system must not be created.")
 
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=trusted_key,
         tmp_path=tmp_path,
         system_factory=system_factory,
@@ -528,7 +557,8 @@ def test_wrong_executor_blocks_system_creation(tmp_path) -> None:
         factory_called = True
         raise AssertionError("MAVSDK system must not be created.")
 
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=system_factory,
@@ -571,7 +601,8 @@ def test_policy_hash_mismatch_blocks_system_creation(tmp_path) -> None:
         factory_called = True
         raise AssertionError("MAVSDK system must not be created.")
 
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=system_factory,
@@ -612,7 +643,8 @@ def test_replayed_approval_blocks_second_system_creation(tmp_path) -> None:
         factory_calls += 1
         return FakeSystem()
 
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=system_factory,
@@ -629,7 +661,7 @@ def test_replayed_approval_blocks_second_system_creation(tmp_path) -> None:
 
     with pytest.raises(
         ApprovalReplayError,
-        match="already been used",
+        match="already consumed",
     ):
         executor.execute(
             mission,
@@ -671,7 +703,8 @@ def test_unsupported_action_does_not_consume_approval(tmp_path) -> None:
         factory_called = True
         raise AssertionError("MAVSDK system must not be created.")
 
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=system_factory,
@@ -685,16 +718,14 @@ def test_unsupported_action_does_not_consume_approval(tmp_path) -> None:
 
     assert factory_called is False
 
-    verified = verify_and_consume_approval(
-        envelope=approval,
-        public_key=private_key.public_key(),
+    verified = reserve_approval(
+        data=approval,
+        registry=executor.host._registry,
         mission=mission,
         limits=executor.limits,
-        expected_executor=MAVSDK_EXECUTOR_NAME,
-        nonce_store=executor.nonce_store,
+        expected_executor="mavsdk",
     )
-
-    assert verified == approval.payload
+    assert verified == EnvelopeV2.model_validate_json(approval).payload
 
 
 # --- Audit failure boundary ----------------------------------------------------
@@ -734,7 +765,8 @@ def test_audit_failure_after_takeoff_does_not_abort_flight(tmp_path, monkeypatch
 
     private_key = Ed25519PrivateKey.generate()
     approval = build_approval(private_key=private_key, mission=mission)
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=lambda: drone,
@@ -783,7 +815,8 @@ def test_audit_failure_before_takeoff_aborts_flight(tmp_path, monkeypatch) -> No
 
     private_key = Ed25519PrivateKey.generate()
     approval = build_approval(private_key=private_key, mission=mission)
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=lambda: drone,
@@ -794,7 +827,7 @@ def test_audit_failure_before_takeoff_aborts_flight(tmp_path, monkeypatch) -> No
         executor.execute(mission, approval=approval)
 
     # Connected, but never armed or launched: fail closed on audit integrity.
-    assert ("connect", "udpin://127.0.0.1:14540") in drone.calls
+    assert ("connect", "memory://nightjar") in drone.calls
     assert ("arm", None) not in drone.calls
     assert ("takeoff", None) not in drone.calls
 
@@ -803,7 +836,7 @@ def test_audit_failure_in_handler_does_not_mask_flight_exception(tmp_path, monke
     mission = _mission_takeoff_hold_land()
 
     class FailingAction(FakeAction):
-        async def arm(self) -> None:
+        async def acknowledge_arm(self) -> None:
             self.calls.append(("arm", None))
             raise RuntimeError("simulated arm failure")
 
@@ -829,7 +862,8 @@ def test_audit_failure_in_handler_does_not_mask_flight_exception(tmp_path, monke
 
     private_key = Ed25519PrivateKey.generate()
     approval = build_approval(private_key=private_key, mission=mission)
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=lambda: drone,
@@ -853,8 +887,8 @@ def test_flight_failure_attempts_land_and_preserves_original_error(
     original_error = error_type(f"simulated {failure_phase} failure")
 
     class RecoveryTestAction(FakeAction):
-        async def takeoff(self) -> None:
-            await super().takeoff()
+        async def acknowledge_takeoff(self) -> None:
+            await super().acknowledge_takeoff()
             if failure_phase == "takeoff":
                 raise original_error
 
@@ -868,7 +902,8 @@ def test_flight_failure_attempts_land_and_preserves_original_error(
 
     private_key = Ed25519PrivateKey.generate()
     approval = build_approval(private_key=private_key, mission=mission)
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=lambda: drone,
@@ -904,7 +939,8 @@ def test_recovery_land_failure_preserves_original_error(tmp_path) -> None:
 
     private_key = Ed25519PrivateKey.generate()
     approval = build_approval(private_key=private_key, mission=mission)
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=lambda: drone,
@@ -968,7 +1004,8 @@ def test_recovery_timeout_preserves_original_error(tmp_path, stall_phase) -> Non
 
     private_key = Ed25519PrivateKey.generate()
     approval = build_approval(private_key=private_key, mission=mission)
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=lambda: drone,
@@ -1015,7 +1052,8 @@ def test_cancellation_during_hold_attempts_land_then_propagates(tmp_path) -> Non
 
     private_key = Ed25519PrivateKey.generate()
     approval = build_approval(private_key=private_key, mission=mission)
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=lambda: drone,
@@ -1025,7 +1063,7 @@ def test_cancellation_during_hold_attempts_land_then_propagates(tmp_path) -> Non
 
     async def check_cancellation() -> None:
         with pytest.raises(asyncio.CancelledError) as caught:
-            await executor._execute(mission, approval)
+            await executor.execute_async(mission, approval=approval)
 
         assert len(cancellations) == 1
         assert caught.value is cancellations[0]
@@ -1065,7 +1103,8 @@ def test_second_cancellation_does_not_abandon_recovery(tmp_path) -> None:
 
     private_key = Ed25519PrivateKey.generate()
     approval = build_approval(private_key=private_key, mission=mission)
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=lambda: drone,
@@ -1075,7 +1114,7 @@ def test_second_cancellation_does_not_abandon_recovery(tmp_path) -> None:
 
     async def check_cancellation() -> None:
         with pytest.raises(asyncio.CancelledError) as caught:
-            await executor._execute(mission, approval)
+            await executor.execute_async(mission, approval=approval)
 
         assert len(original_cancellations) == 1
         assert caught.value is original_cancellations[0]
@@ -1092,8 +1131,8 @@ def test_arm_failure_recovers_according_to_telemetry(tmp_path, in_air) -> None:
     telemetry_observations = []
 
     class ArmFailureAction(FakeAction):
-        async def arm(self) -> None:
-            await super().arm()
+        async def acknowledge_arm(self) -> None:
+            await super().acknowledge_arm()
             raise original_error
 
         async def disarm(self) -> None:
@@ -1113,7 +1152,8 @@ def test_arm_failure_recovers_according_to_telemetry(tmp_path, in_air) -> None:
 
     private_key = Ed25519PrivateKey.generate()
     approval = build_approval(private_key=private_key, mission=mission)
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=lambda: drone,
@@ -1144,8 +1184,8 @@ def test_arm_recovery_without_valid_telemetry_never_disarms(tmp_path, telemetry_
     original_error = RuntimeError("arm acknowledgment lost")
 
     class ArmFailureAction(FakeAction):
-        async def arm(self) -> None:
-            await super().arm()
+        async def acknowledge_arm(self) -> None:
+            await super().acknowledge_arm()
             raise original_error
 
     class UnavailableTelemetry(FakeTelemetry):
@@ -1163,7 +1203,8 @@ def test_arm_recovery_without_valid_telemetry_never_disarms(tmp_path, telemetry_
 
     private_key = Ed25519PrivateKey.generate()
     approval = build_approval(private_key=private_key, mission=mission)
-    executor = build_executor(
+    executor, approval = build_executor(
+        requested=approval,
         private_key=private_key,
         tmp_path=tmp_path,
         system_factory=lambda: drone,

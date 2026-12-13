@@ -84,10 +84,10 @@ A rejected policy decision prevents execution.
 
 ### CLI rejection ledger
 
-In [Phase 4B](key-custody.md#supervised-dry-runs), the CLI logs local
+In [Phase 4C](key-custody.md#supervised-in-process-simulation), the CLI logs local
 refusals and the host logs its own decisions in its audit directory.
 A lost response is an unknown outcome (exit 5) and creates no extra denial.
-The MAVSDK-specific codes below remain for legacy acceptance only.
+The in-process simulation also uses the MAVSDK-specific codes below.
 
 After argument parsing, `nightjar validate` and `nightjar run` append one
 `mission_rejected` event per refused request to `rejections.jsonl` in the
@@ -388,19 +388,21 @@ Execution may begin only after the signed approval has been verified and atomica
 - Replay protection currently applies only to processes sharing the same SQLite database.
 - The nonce database is not replicated across executor hosts.
 - Audit checkpoints require separate trusted storage. Automatic external anchoring remains open.
-- The primary CLI admits only supervised dry runs. MAVSDK integration is pending.
+- The primary CLI admits supervised dry runs and in-process simulation. External PX4 dispatch is disabled.
 - No production key-management or key-rotation process exists.
 - Testing has used PX4 software simulation.
 - No hardware-in-the-loop testing has occurred.
 - No physical aircraft has been controlled by Nightjar.
 - The architecture does not protect against a fully compromised executor operating system.
 - `goto` and `return_home` are intentionally unsupported by the MAVSDK executor until their coordinate and behavioral semantics are defined.
-- Takeoff and landing state confirmation have been tested only in PX4 software simulation.
+- Current transition tests use synthetic telemetry. Historical PX4 results predate supervised admission.
 - Phase 1 acceptance against live PX4 software simulation passed at `52d6a14` (tag `v1.0.0-sim`; see `docs/px4-acceptance.md`): signed completion, replay rejection, and recovery from an injected airborne failure. Trusted-home binding (`f59a7b8`), the rejection ledger, and chained audit records landed after that run and have not yet been re-accepted against live PX4.
 
 ### Failures after authorization
 
-For the MAVSDK executor, approval verification and nonce consumption occur inside `MavsdkExecutor.execute()` before any connection or flight attempt. If the connection, takeoff, hold, or landing later fails (or times out), the approval has already been consumed. The CLI only prints “Signed approval verified and consumed.” after the executor returns successfully. A failure after consumption therefore produces an “Execution failed” message (exit code 5) without that confirmation line, but the nonce is still spent. Retries require a fresh signed approval.
+In-process simulation spends the approval before setup. A subsequent
+refusal, audit error, lost response or failed execution cannot refund the
+nonce. Inspect the host evidence and request a fresh review before retrying.
 
 ## Development Roadmap
 

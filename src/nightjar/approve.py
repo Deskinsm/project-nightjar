@@ -148,6 +148,7 @@ def _review(
         ]
     )
     if p.executor == "mavsdk":
+        lines.append("In-process model only. Use a dedicated simulation installation. No PX4.")
         lines.append(
             f"Reserve in less than {ttl - MAVSDK_RESERVE_SECONDS} s after signing. More than {MAVSDK_RESERVE_SECONDS} s must remain."
         )
@@ -245,7 +246,7 @@ def _issue(args: Namespace, stack: ExitStack) -> None:
     deadline = payload.expires_at_unix - (
         MAVSDK_RESERVE_SECONDS if payload.executor == "mavsdk" else 0
     )
-    print("Signed for simulation review. Only supervised dry-run accepts v2 in this phase.")
+    print("Signed for simulation review. Supervised dry run or in-process simulation only.")
     print("Reserve before", datetime.fromtimestamp(deadline, timezone.utc).isoformat())
     print("Expires at", datetime.fromtimestamp(payload.expires_at_unix, timezone.utc).isoformat())
 

@@ -1,17 +1,21 @@
 from __future__ import annotations
 
 import asyncio
-import sys
+import sqlite3
+import threading
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
-from nightjar.approval import SignedApproval
-from nightjar.audit import write_audit_record, write_audit_record_best_effort
-from nightjar.authorization import verify_and_consume_approval
+from nightjar.approval import ApprovalError
+from nightjar.audit import (
+    Rejection,
+    write_audit_record,
+    write_audit_record_best_effort,
+    write_rejection_best_effort,
+)
 from nightjar.executor import ExecutionResult
 from nightjar.home import (
     FRAME_ID,
@@ -20,9 +24,14 @@ from nightjar.home import (
     snapshot_from_telemetry,
     within_tolerance,
 )
+from nightjar.key_registry import OfflineRegistry, RegistryError
 from nightjar.models import HoldAction, LandAction, Mission, TakeoffAction
 from nightjar.policy import PolicyEngine, PolicyLimits
-from nightjar.replay import NonceStore
+from nightjar.registry_approval import PayloadV2
+from nightjar.replay import ApprovalReplayError
+from nightjar.simulation import Simulation
+from nightjar.supervised_run import AdmissionHost, _Reservation, parse_mission
+from nightjar.supervisor import StopReport
 
 MAVSDK_EXECUTOR_NAME = "mavsdk"
 
@@ -47,31 +56,64 @@ class UnsupportedMavsdkActionError(MavsdkExecutorError):
     """Raised when a mission contains actions this executor cannot safely translate."""
 
 
-def _default_system_factory() -> Any:
-    try:
-        from mavsdk import System
-    except ImportError as exc:
-        raise MavsdkExecutorError(
-            'MAVSDK flight support is not installed. Install Nightjar with the "flight" extra.'
-        ) from exc
+class SimulationHost(AdmissionHost):
+    """Trusted local host. Keep the simulator exclusively owned through recovery."""
 
-    return System()
+    executor = MAVSDK_EXECUTOR_NAME
+
+    def __init__(self, registry: OfflineRegistry):
+        super().__init__(registry)
+        self._busy = threading.Lock()
+
+    def run(self, session: StopReport, proposal: bytes, data: bytes) -> int:
+        mission = None
+
+        def deny(reason: Rejection) -> int:
+            write_rejection_best_effort(
+                mission=mission, command="run", executor=MAVSDK_EXECUTOR_NAME, reason=reason
+            )
+            return reason.exit_code
+
+        try:
+            mission = parse_mission(proposal)
+        except (ValueError, RecursionError):
+            return deny(Rejection.MISSION_LOAD_ERROR)
+        try:
+            MavsdkExecutor(self, session).execute(mission, approval=data)
+        except ApprovalReplayError:
+            return deny(Rejection.APPROVAL_REPLAY)
+        except (ApprovalError, OverflowError):
+            return deny(Rejection.APPROVAL_INVALID)
+        except RegistryError:
+            return deny(Rejection.ADMISSION_CLOSED)
+        except sqlite3.Error:
+            return deny(Rejection.NONCE_STORE_ERROR)
+        except UnsupportedMavsdkActionError:
+            return deny(Rejection.UNSUPPORTED_ACTION)
+        except MavsdkPolicyRejectedError:
+            return deny(Rejection.MAVSDK_POLICY_REJECTED)
+        except HomeUnavailableError:
+            return deny(Rejection.HOME_UNAVAILABLE)
+        except HomeMismatchError:
+            return deny(Rejection.HOME_MISMATCH)
+        except (OSError, MavsdkExecutorError, asyncio.TimeoutError):
+            return 5
+        return 0
 
 
 @dataclass(frozen=True)
 class MavsdkExecutor:
-    """Authorize and execute restricted Nightjar missions against MAVSDK/PX4."""
+    """Supervised in-process simulation only. No external command channel."""
 
-    public_key: Ed25519PublicKey
-    nonce_store: NonceStore
-    system_address: str = "udpin://127.0.0.1:14540"
+    host: SimulationHost
+    session: StopReport
+    system_address = "memory://nightjar"
     connection_timeout_seconds: float = 20.0
     takeoff_timeout_seconds: float = 30.0
     takeoff_altitude_tolerance_m: float = 0.5
     landing_timeout_seconds: float = 30.0
     log_directory: Path | None = None
-    limits: PolicyLimits = field(default_factory=PolicyLimits)
-    system_factory: Callable[[], Any] = _default_system_factory
+    limits: PolicyLimits = field(default_factory=PolicyLimits, init=False)
     sleep_function: Callable[[float], Awaitable[None]] = asyncio.sleep
 
     def validate_mission(self, mission: Mission) -> None:
@@ -93,64 +135,36 @@ class MavsdkExecutor:
                 f"MAVSDK executor does not support these mission actions yet: {action_names}."
             )
 
-    def execute(
-        self,
-        mission: Mission,
-        *,
-        approval: SignedApproval,
-    ) -> ExecutionResult:
-        """Authorize and execute a restricted MAVSDK mission.
+    def execute(self, mission: Mission, *, approval: bytes) -> ExecutionResult:
+        return asyncio.run(self.execute_async(mission, approval=approval))
 
-        Mission capability and deterministic policy checks occur before approval
-        consumption. MAVSDK system creation occurs only after the signed approval
-        has been verified and its nonce atomically consumed.
-        """
+    async def execute_async(self, mission: Mission, *, approval: bytes) -> ExecutionResult:
         self.validate_mission(mission)
-
-        verify_and_consume_approval(
-            envelope=approval,
-            public_key=self.public_key,
-            mission=mission,
-            limits=self.limits,
-            expected_executor=MAVSDK_EXECUTOR_NAME,
-            nonce_store=self.nonce_store,
-        )
-
-        drone_holder: list[Any] = []
-
-        async def _run() -> ExecutionResult:
-            return await self._execute(mission, approval, drone_holder)
-
+        if not self.host._busy.acquire(blocking=False):
+            raise RegistryError("Simulator busy")
         try:
-            return asyncio.run(_run())
+            with self.host._reserve(
+                self.session, mission, approval, self.limits, MAVSDK_EXECUTOR_NAME
+            ) as reservation:
+                return await self._execute(mission, reservation)
         finally:
-            # Explicitly stop mavsdk_server if the installed SDK exposes it.
-            # Do not assume a System.close() method exists. This is best-effort
-            # so a cleanup failure cannot replace the mission result.
-            for drone in drone_holder:
-                stop = getattr(drone, "_stop_mavsdk_server", None)
-                if callable(stop):
-                    try:
-                        stop()
-                    except Exception as exc:  # noqa: BLE001
-                        # Best-effort: a cleanup failure must not replace the
-                        # mission result. Log the type only.
-                        print(
-                            f"MAVSDK server stop failed: {type(exc).__name__}",
-                            file=sys.stderr,
-                        )
+            self.host._busy.release()
 
-    async def _execute(
-        self,
-        mission: Mission,
-        approval: SignedApproval,
-        drone_holder: list[Any] | None = None,
-    ) -> ExecutionResult:
-        drone = self.system_factory()
-        if drone_holder is not None:
-            drone_holder.append(drone)
+    def _simulation(self):
+        return Simulation()
 
-        # Strict: if Nightjar cannot record that a flight is starting, it must not start.
+    async def _execute(self, mission: Mission, reservation: _Reservation) -> ExecutionResult:
+        payload = reservation.payload
+        drone = self._simulation()
+
+        async def bounded(operation):
+            remaining = min(
+                reservation.pending.deadline - time.monotonic(),
+                payload.expires_at_unix - time.time(),
+            )
+            return await asyncio.wait_for(operation, timeout=max(0, remaining))
+
+        # Lifecycle evidence is mandatory before the model can change state.
         log_path = write_audit_record(
             mission_id=mission.mission_id,
             event="mission_started",
@@ -158,6 +172,11 @@ class MavsdkExecutor:
                 "description": mission.description,
                 "executor": MAVSDK_EXECUTOR_NAME,
                 "system_address": self.system_address,
+                "simulation_only": True,
+                "installation_id": payload.installation_id,
+                "key_id": payload.key_id,
+                "mission_sha256": payload.mission_sha256,
+                "policy_sha256": payload.policy_sha256,
             },
             log_directory=self.log_directory,
         )
@@ -172,13 +191,13 @@ class MavsdkExecutor:
         takeoff_attempted = False
 
         try:
-            await drone.connect(system_address=self.system_address)
-            await self._wait_for_connection(drone)
+            await bounded(drone.connect(system_address=self.system_address))
+            await bounded(self._wait_for_connection(drone))
 
             # Re-verify the bound home before any vehicle command.
             # Nonce is already consumed; a mismatch here burns the approval.
-            bound_home = self._bound_home(approval)
-            live_home = await self._read_home(drone)
+            bound_home = self._bound_home(payload)
+            live_home = await bounded(self._read_home(drone))
             self._verify_home(bound_home, live_home, phase="pre_arm", mission_id=mission.mission_id)
 
             for sequence, action in enumerate(mission.actions, start=1):
@@ -194,25 +213,27 @@ class MavsdkExecutor:
                 )
 
                 if isinstance(action, TakeoffAction):
-                    await drone.action.set_takeoff_altitude(action.altitude_m)
+                    await bounded(drone.action.set_takeoff_altitude(action.altitude_m))
 
-                    # Arm may reach the vehicle even if its acknowledgment fails.
-                    # recovery_required is set before the arm call so a lost
-                    # acknowledgment still enters cleanup.
-                    takeoff_attempted = False
-                    recovery_required = True
-                    await drone.action.arm()
+                    # Commit the model transition itself under admission control.
+                    # No I/O, queued commands or awaited callbacks inside the gate.
+                    with self.host._handoff(reservation):
+                        if drone.phase != "ground":
+                            raise MavsdkExecutorError("Unexpected simulation state")
+                        recovery_required = True
+                        drone.phase = "armed"
+                    await bounded(drone.action.acknowledge_arm())
 
                     # An arm call that does not raise does not prove the vehicle
                     # is armed. Wait for armed telemetry before takeoff.
                     # Missing confirmation enters the existing cleanup path
                     # (takeoff_attempted stays False).
-                    await self._wait_until_armed(drone)
+                    await bounded(self._wait_until_armed(drone))
 
                     # PX4 can reset home on arming. Re-read and compare.
                     # If it moved beyond tolerance, do not take off: disarm
                     # through the existing armed-on-ground recovery path.
-                    post_arm_home = await self._read_home(drone)
+                    post_arm_home = await bounded(self._read_home(drone))
                     self._verify_home(
                         bound_home,
                         post_arm_home,
@@ -222,8 +243,12 @@ class MavsdkExecutor:
 
                     # Once armed confirmation is observed, takeoff requires
                     # landing recovery.
-                    takeoff_attempted = True
-                    await drone.action.takeoff()
+                    with self.host._handoff(reservation):
+                        if drone.phase != "armed":
+                            raise MavsdkExecutorError("Unexpected simulation state")
+                        takeoff_attempted = True
+                        drone.phase = "air"
+                    await bounded(drone.action.acknowledge_takeoff())
                     flight_committed = True
 
                     await self._wait_until_takeoff_altitude(
@@ -332,9 +357,8 @@ class MavsdkExecutor:
         await self._wait_until_landed(drone)
         return "landing_confirmed"
 
-    def _bound_home(self, approval: SignedApproval) -> HomeSnapshot:
+    def _bound_home(self, payload: PayloadV2) -> HomeSnapshot:
         """Reconstruct the bound home from the signed approval integers."""
-        payload = approval.payload
         if payload.frame_id != FRAME_ID:
             raise HomeMismatchError(f"Approval frame {payload.frame_id!r} is not {FRAME_ID!r}.")
         snapshot = snapshot_from_telemetry(

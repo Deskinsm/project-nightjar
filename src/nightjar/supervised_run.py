@@ -1,4 +1,4 @@
-"""Phase 4B local, dry-run-only admission. The host owns all trust decisions."""
+"""Local admission for dry runs and in-process simulation. The host owns all trust decisions."""
 
 from __future__ import annotations
 
@@ -13,16 +13,19 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
 
 from nightjar.approval import ApprovalError
 from nightjar.audit import Rejection, write_rejection_best_effort
 from nightjar.executor import DryRunExecutor
-from nightjar.key_registry import OfflineRegistry, RegistryError
+from nightjar.key_registry import OfflineRegistry, Pin, RegistryError
 from nightjar.keygen import _private_parent
 from nightjar.models import Mission
 from nightjar.policy import PolicyEngine, PolicyLimits
 from nightjar.registry_approval import (
+    MAVSDK_RESERVE_SECONDS,
     PayloadV2,
     confirmed_reservation,
     parse_approval,
@@ -30,7 +33,7 @@ from nightjar.registry_approval import (
     unique_fields,
 )
 from nightjar.replay import ApprovalReplayError
-from nightjar.supervisor import StopReport, Supervisor
+from nightjar.supervisor import StopReport, Supervisor, _Pending
 
 
 def parse_mission(data: bytes) -> Mission:
@@ -42,23 +45,46 @@ def parse_mission(data: bytes) -> Mission:
     return Mission.model_validate(proposal)
 
 
-class DryRunHost(Supervisor):
+@dataclass(frozen=True)
+class _Reservation:
+    session: StopReport
+    binding: tuple[Pin, UUID]
+    pending: _Pending
+    payload: PayloadV2
+
+
+class AdmissionHost(Supervisor):
     """Trusted local owner. Never accept a worker verdict as authorization."""
+
+    executor: str
+
+    def run(self, session: StopReport, proposal: bytes, data: bytes) -> int:
+        raise NotImplementedError
 
     def __init__(self, registry: OfflineRegistry):
         super().__init__(registry)
         self._registry = registry
 
     def finish_check(self, request_id: bytes, *, passed: bool) -> None:
-        raise RuntimeError("Synthetic verdicts are disabled on the dry-run host")
+        raise RuntimeError("Synthetic verdicts are disabled on this host")
 
-    def _authorize(
-        self, session: StopReport, mission: Mission, data: bytes, limits: PolicyLimits
-    ) -> PayloadV2:
+    @contextmanager
+    def _reserve(
+        self,
+        session: StopReport,
+        mission: Mission,
+        data: bytes,
+        limits: PolicyLimits,
+        executor: str,
+    ) -> Iterator[_Reservation]:
         envelope = parse_approval(data)
         expires = envelope.payload.expires_at_unix
         # Bound the monotonic window even before authenticating the claimed expiry.
-        deadline = time.monotonic() + min(330, expires - time.time())
+        cap = MAVSDK_RESERVE_SECONDS if executor == "mavsdk" else 330
+        now = time.time()
+        if expires > now + 330:
+            raise ApprovalError("Expiry beyond maximum lifetime and clock skew")
+        deadline = time.monotonic() + min(cap, expires - now)
         if expires <= time.time():
             raise ApprovalError("Expired")
         request = self.begin_check(session, deadline=deadline, expires_at=expires)
@@ -76,34 +102,54 @@ class DryRunHost(Supervisor):
                     or not self._stops.empty()
                 ):
                     raise RegistryError("Session changed")
-            payload = reserve_approval(
-                registry=self._registry,
-                mission=mission,
-                data=data,
-                limits=limits,
-                expected_executor="dry-run",
-                session=binding,
-            )
-            verification = confirmed_reservation(self._registry, payload, binding)
-            with self._checked(session, verification=verification) as valid:
-                if (
-                    not valid
-                    or self._pending is not pending
-                    or not self._stops.empty()
-                    or time.monotonic() >= pending.deadline
-                    or time.time() >= pending.expires_at
-                ):
-                    raise RegistryError("Reservation no longer usable")
-                # The only effect admitted here is a simulation record. No
-                # future command or transferable authorization is produced.
-                self._pending = None
-                self._handoffs += 1
-            return payload
+            try:
+                payload = reserve_approval(
+                    registry=self._registry,
+                    mission=mission,
+                    data=data,
+                    limits=limits,
+                    expected_executor=executor,
+                    session=binding,
+                )
+            except OSError as exc:
+                raise RegistryError("Cannot read registry controls") from exc
+            yield _Reservation(session, binding, pending, payload)
         finally:
             # A late completion must never clear a newer request.
             with self._gate:
                 if self._pending is not None and self._pending.request_id == request:
                     self._pending = None
+
+    @contextmanager
+    def _handoff(self, reservation: _Reservation) -> Iterator[None]:
+        """Only bounded in-memory state changes may occur inside this block."""
+        verification = confirmed_reservation(
+            self._registry, reservation.payload, reservation.binding
+        )
+        with self._checked(reservation.session, verification=verification) as valid:
+            pending = reservation.pending
+            if (
+                not valid
+                or self._pending is not pending
+                or not self._stops.empty()
+                or time.monotonic() >= pending.deadline
+                or time.time() >= pending.expires_at
+            ):
+                raise RegistryError("Reservation no longer usable")
+            yield
+            self._handoffs += 1
+
+
+class DryRunHost(AdmissionHost):
+    executor = "dry-run"
+
+    def _authorize(
+        self, session: StopReport, mission: Mission, data: bytes, limits: PolicyLimits
+    ) -> PayloadV2:
+        with self._reserve(session, mission, data, limits, "dry-run") as reservation:
+            with self._handoff(reservation):
+                self._pending = None
+            return reservation.payload
 
     def run(self, session: StopReport, proposal: bytes, data: bytes) -> int:
         mission = None
@@ -164,6 +210,7 @@ def _same_account(conn: socket.socket) -> bool:
             creds = struct.Struct("@iII")
             raw = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, creds.size)
             _, uid, _ = creds.unpack(raw)
+        # Standard CPython on macOS/BSD may expose neither API.
         elif hasattr(conn, "getpeereid"):
             uid, _ = conn.getpeereid()
         else:
@@ -181,15 +228,17 @@ def _bind(server: socket.socket, path: Path) -> None:
         # CPython can reject a long path before the syscall, without errno.
         if exc.errno == errno.ENAMETOOLONG or "AF_UNIX path too long" in str(exc):
             raise OSError(
-                "Dry-run socket path too long. Use an account with a shorter home directory."
+                "Supervisor socket path too long. Use an account with a shorter home directory."
             ) from None
         raise
 
 
 @contextmanager
-def listener(host: DryRunHost, session: StopReport) -> Iterator[Callable[[], None]]:
+def listener(host: AdmissionHost, session: StopReport) -> Iterator[Callable[[], None]]:
     """Bind once inside an owner-only directory. Never remove an existing endpoint."""
     path = _endpoint()
+    if host.executor == "mavsdk":
+        path = path.with_name("simulation.sock")
     with ExitStack() as stack:
         parent = _private_parent(stack, path)
         server = stack.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
@@ -217,7 +266,7 @@ def _receive(conn: socket.socket, limit: int, deadline: float) -> bytes:
     raise ValueError("Oversized request")
 
 
-def _serve_once(server: socket.socket, host: DryRunHost, session: StopReport) -> None:
+def _serve_once(server: socket.socket, host: AdmissionHost, session: StopReport) -> None:
     """Process one bounded request under the session selected before accept."""
     conn, _ = server.accept()
     with conn:
@@ -234,7 +283,7 @@ def _serve_once(server: socket.socket, host: DryRunHost, session: StopReport) ->
                 code = host.run(session, raw[4 : 4 + size], raw[4 + size :])
         if reason is not None:
             write_rejection_best_effort(
-                mission=None, command="run", executor="dry-run", reason=reason
+                mission=None, command="run", executor=host.executor, reason=reason
             )
             code = reason.exit_code
         try:
@@ -248,9 +297,11 @@ class UncertainResult(Exception):
     """The host may have committed before the response was lost."""
 
 
-def submit(proposal: bytes, data: bytes) -> int:
+def submit(proposal: bytes, data: bytes, *, simulation: bool = False) -> int:
     """The client sends only immutable bytes. No paths or trust overrides."""
     path = _endpoint()
+    if simulation:
+        path = path.with_name("simulation.sock")
     with ExitStack() as stack:
         parent = _private_parent(stack, path)
         info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
@@ -264,8 +315,9 @@ def submit(proposal: bytes, data: bytes) -> int:
         try:
             client.sendall(len(proposal).to_bytes(4, "big") + proposal + data)
             client.shutdown(socket.SHUT_WR)
-            response = _receive(client, 1, time.monotonic() + 10)
-            if len(response) != 1 or response[0] > 5:
+            # A simulation can include the full policy hold budget and recovery.
+            response = _receive(client, 1, time.monotonic() + (360 if simulation else 10))
+            if len(response) != 1 or response[0] > (7 if simulation else 5):
                 raise OSError("Invalid supervisor response")
             return response[0]
         except (OSError, ValueError) as exc:
