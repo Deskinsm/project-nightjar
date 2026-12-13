@@ -1,8 +1,9 @@
 # Proposal 001 · Approval key custody and rotation
 
-**Status — Phase 1 offline registry.** Single-host software simulation only.
+**Status — Phase 2 offline verification.** Single-host software simulation only.
 The [administrator API](#offline-administrator-api) is isolated from normal runs.
-The signing commands, v2 approvals, live admission controls and migration
+The [v2 reservation API](#isolated-v2-reservation) is also isolated.
+Signing commands, live admission controls and migration
 described below remain design work. This addresses T5, T6 and T17 in the
 [threat model](threat-model.md). PR #29 already covers the policy recheck in T4. The baseline is `a51a8ef`.
 
@@ -425,3 +426,31 @@ Registry enrollment, rotation and history reads use PyNaCl's libsodium
 [Ed25519 point validation](https://doc.libsodium.org/advanced/point-arithmetic)
 before accepting a fingerprint. Use the bundled, full libsodium build from
 PyNaCl 1.6.2 or later. Do not substitute a minimal or outdated system build.
+
+
+## Isolated v2 reservation
+
+`nightjar.registry_approval.reserve_approval` accepts an administrator-configured
+`OfflineRegistry`, up to 8192 bytes of UTF-8 envelope JSON in `data`, a validated
+`mission`, trusted policy `limits` and an `expected_executor`. Use fresh disposable
+POSIX state under the same administrator account as Phase 1. Keep the state
+directory private and stable. Never select it from a proposal.
+
+The signed key ID binds one enrollment because keys cannot be reused.
+Generation and history come from the independent administrator pin. After
+preflight, the operation retakes the administrator lock before acquiring
+the SQLite writer lock on the same connection. Both locks cover the final
+control, pin, key and clock checks and nonce insertion through commit.
+A revocation that wins first blocks reservation. A reservation that wins
+first stays spent. No request is queued or dispatched by either outcome.
+
+Success returns the validated payload after commit. Treat every exception
+as refusal, including storage and lock errors. Do not retry an uncertain
+commit automatically. This API cannot detect silent replay-state rollback
+within a generation. Never restore live authority from a backup.
+
+For offline review, `inspect_signature(data, archived_key)` checks the v2
+signature and fingerprint against a separately retained public key. It
+returns nothing and ignores current enrollment, policy and time. Keep
+legacy evidence with its original verifier. Normal CLI behavior remains
+unchanged until Phase 4.

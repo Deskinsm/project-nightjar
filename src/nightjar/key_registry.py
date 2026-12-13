@@ -130,7 +130,7 @@ def _configure(db: sqlite3.Connection, provision: bool) -> None:
 
 
 @contextmanager
-def _transaction(path: Path, *, provision: bool = False) -> Iterator[sqlite3.Connection]:
+def _connection(path: Path, *, provision: bool = False) -> Iterator[sqlite3.Connection]:
     if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
         raise RegistryError("Registry missing or unsafe")
     options = {}
@@ -142,14 +142,25 @@ def _transaction(path: Path, *, provision: bool = False) -> Iterator[sqlite3.Con
         )
     ) as db:
         _configure(db, provision)
-        db.execute("BEGIN IMMEDIATE")
-        try:
-            yield db
-            db.execute("COMMIT")
-        except BaseException:
-            if db.in_transaction:
-                db.execute("ROLLBACK")
-            raise
+        yield db
+
+
+@contextmanager
+def _transaction(path: Path, *, provision: bool = False) -> Iterator[sqlite3.Connection]:
+    with _connection(path, provision=provision) as db, _immediate(db):
+        yield db
+
+
+@contextmanager
+def _immediate(db: sqlite3.Connection) -> Iterator[None]:
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        db.execute("COMMIT")
+    except BaseException:
+        if db.in_transaction:
+            db.execute("ROLLBACK")
+        raise
 
 
 # Every enrollment is unique forever. The last event determines the single
