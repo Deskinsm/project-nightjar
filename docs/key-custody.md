@@ -632,7 +632,14 @@ Create `.nightjar` with mode 0700 in the effective user's account home
 (from the system password database). Use a local filesystem outside Git
 with trusted ancestors and no symlinks. The fixed name is `dry-run.sock`.
 An existing socket blocks startup. Investigate stale sockets with all hosts
-stopped. Never remove another listener's socket.
+stopped. Never remove another listener's socket. If binding reports a path
+too long, use an account with a shorter home directory. The limit applies
+to the encoded path including the socket name. Changing `HOME` has no effect.
+
+Both ends check the peer's effective user ID on Linux and on runtimes with
+`getpeereid()`. A mismatch or credential read failure closes the connection
+before processing a proposal. Other POSIX systems rely on directory protections.
+Keep owner-only permissions on every platform.
 
 In a trusted Python process use the provisioned `registry` above and the
 independently retained active `expected_pin`. Follow the stop and restart
@@ -681,10 +688,22 @@ can finish after a stop. A concurrent stop can leave a spent nonce without
 admission. Never refund it. A missing reply after submission means unknown
 outcome (exit 5). Inspect host evidence and obtain a fresh approval as needed.
 
+### Recovering from admission_closed
+
+For exit 4, check the host ledger. If it reports `admission_closed`
+(“Supervised admission unavailable”), check the stop state, registry pin and
+peer identity. Each listener captures one session. A registry stop followed
+by re-enable, even with the same key, invalidates that session. Close the old
+listener and repeat the stop, durable publication and explicit enable steps
+above with the independently confirmed pin. Start a new listener using the
+fresh receipt. The same host process can be reused. Restarting the process
+alone never reopens admission. Check for a spent nonce before resubmitting.
+
 Registry lock contention of about one second can invalidate the session.
 Drain requests before maintenance and repeat stop, publication and explicit
 enable after a session closes. The legacy `scripts/acceptance_v1.py` launcher
 is confined to repository test fixtures. Its results are historical protocol
-checks only. Phase 4C still needs bounded adapter handoff, fresh command
+checks only. Phase 4C must retire caller-selected v1 authorization inside `MavsdkExecutor`
+itself and provide bounded adapter handoff, fresh command
 checks, independent recovery and stop ordering. Phase 4D needs new acceptance
 evidence. No simulator commands are issued by this host.

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import socket
 import sqlite3
 import stat
+import struct
+import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
@@ -152,6 +155,37 @@ def _endpoint() -> Path:
     return Path(pwd.getpwuid(os.geteuid()).pw_dir) / ".nightjar" / "dry-run.sock"
 
 
+def _same_account(conn: socket.socket) -> bool:
+    """Check both ends where the runtime exposes a known peer identity API."""
+    try:
+        if sys.platform.startswith("linux"):
+            # Linux struct ucred is pid_t, uid_t, gid_t. Other systems may
+            # give SO_PEERCRED a different layout.
+            creds = struct.Struct("@iII")
+            raw = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, creds.size)
+            _, uid, _ = creds.unpack(raw)
+        elif hasattr(conn, "getpeereid"):
+            uid, _ = conn.getpeereid()
+        else:
+            # Other POSIX hosts retain the protected-directory trust model.
+            return True
+        return uid == os.geteuid()
+    except (OSError, AttributeError, ValueError, TypeError, struct.error):
+        return False
+
+
+def _bind(server: socket.socket, path: Path) -> None:
+    try:
+        server.bind(str(path))
+    except OSError as exc:
+        # CPython can reject a long path before the syscall, without errno.
+        if exc.errno == errno.ENAMETOOLONG or "AF_UNIX path too long" in str(exc):
+            raise OSError(
+                "Dry-run socket path too long. Use an account with a shorter home directory."
+            ) from None
+        raise
+
+
 @contextmanager
 def listener(host: DryRunHost, session: StopReport) -> Iterator[Callable[[], None]]:
     """Bind once inside an owner-only directory. Never remove an existing endpoint."""
@@ -159,7 +193,7 @@ def listener(host: DryRunHost, session: StopReport) -> Iterator[Callable[[], Non
     with ExitStack() as stack:
         parent = _private_parent(stack, path)
         server = stack.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
-        server.bind(str(path))
+        _bind(server, path)
         identity = path.lstat()
         try:
             server.listen(1)
@@ -187,18 +221,22 @@ def _serve_once(server: socket.socket, host: DryRunHost, session: StopReport) ->
     """Process one bounded request under the session selected before accept."""
     conn, _ = server.accept()
     with conn:
-        try:
-            raw = _receive(conn, 4 + 65536 + 8192, time.monotonic() + 3)
-            size = int.from_bytes(raw[:4], "big")
-            code = host.run(session, raw[4 : 4 + size], raw[4 + size :])
-        except (OSError, ValueError):
+        if not _same_account(conn):
+            reason = Rejection.ADMISSION_CLOSED
+        else:
+            try:
+                raw = _receive(conn, 4 + 65536 + 8192, time.monotonic() + 3)
+            except (OSError, ValueError):
+                reason = Rejection.AUTHORIZATION_LOAD_ERROR
+            else:
+                reason = None
+                size = int.from_bytes(raw[:4], "big")
+                code = host.run(session, raw[4 : 4 + size], raw[4 + size :])
+        if reason is not None:
             write_rejection_best_effort(
-                mission=None,
-                command="run",
-                executor="dry-run",
-                reason=Rejection.AUTHORIZATION_LOAD_ERROR,
+                mission=None, command="run", executor="dry-run", reason=reason
             )
-            code = 3
+            code = reason.exit_code
         try:
             conn.sendall(bytes([code]))
         except OSError:
@@ -221,6 +259,8 @@ def submit(proposal: bytes, data: bytes) -> int:
         client = stack.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
         client.settimeout(10)
         client.connect(str(path))
+        if not _same_account(client):
+            raise OSError("Untrusted supervisor peer")
         try:
             client.sendall(len(proposal).to_bytes(4, "big") + proposal + data)
             client.shutdown(socket.SHUT_WR)

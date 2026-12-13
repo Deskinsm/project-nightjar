@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import sqlite3
+import struct
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -9,6 +10,7 @@ from contextlib import closing
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -356,3 +358,68 @@ def test_refuse_impostor_endpoint(ctx):
     assert cli.main() == 4 and reason(ctx) == "admission_closed"
     assert path.read_bytes() == b"private-value"
     assert not rows(ctx)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux ucred layout")
+@pytest.mark.parametrize("case", ["other_uid", "unreadable", "short"])
+def test_refuse_peer_before_reading_proposal(ctx, case):
+    server, conn = MagicMock(), MagicMock()
+    server.accept.return_value = (conn, None)
+    if case == "other_uid":
+        conn.getsockopt.return_value = struct.pack("@iII", 42, os.geteuid() + 1, 0)
+    elif case == "unreadable":
+        conn.getsockopt.side_effect = OSError
+    else:
+        conn.getsockopt.return_value = b""
+    runtime._serve_once(server, ctx.host, ctx.session)
+    conn.recv.assert_not_called()
+    conn.sendall.assert_called_once_with(bytes([4]))
+    assert reason(ctx) == "admission_closed"
+    assert not rows(ctx) and not ctx.log.exists()
+
+
+def test_refuse_host_before_sending_bytes(ctx, monkeypatch):
+    client = MagicMock()
+    monkeypatch.setattr(runtime.socket, "socket", lambda *args: client)
+    monkeypatch.setattr(runtime, "_private_parent", lambda *args: None)
+    monkeypatch.setattr(runtime, "_same_account", lambda conn: False)
+    info = SimpleNamespace(st_uid=os.geteuid(), st_mode=runtime.stat.S_IFSOCK)
+    monkeypatch.setattr(
+        runtime, "os", SimpleNamespace(stat=lambda *a, **kw: info, geteuid=os.geteuid)
+    )
+    with pytest.raises(OSError, match="Untrusted supervisor peer"):
+        runtime.submit(MISSION.read_bytes(), ctx.data)
+    client.__enter__.return_value.sendall.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error", [OSError("AF_UNIX path too long"), OSError(runtime.errno.ENAMETOOLONG, "long")]
+)
+def test_socket_path_diagnostic(error):
+    server = MagicMock()
+    server.bind.side_effect = error
+    with pytest.raises(OSError, match="shorter home directory"):
+        runtime._bind(server, Path("/private/dry-run.sock"))
+    server.bind.side_effect = FileExistsError()
+    with pytest.raises(FileExistsError):
+        runtime._bind(server, Path("/private/dry-run.sock"))
+
+
+def test_fresh_session_in_same_process(ctx):
+    old = ctx.session
+    ctx.registry.stop()
+    ctx.registry.enable(ctx.pin)
+    assert run_cli(ctx) == 4 and reason(ctx) == "admission_closed"
+    assert not rows(ctx)
+    reopen(ctx)
+    assert ctx.host.run(old, MISSION.read_bytes(), ctx.data) == 4
+    assert run_cli(ctx) == 0
+    assert len(rows(ctx)) == ctx.host.handoffs == 1
+
+
+def test_portable_peer_identity(monkeypatch):
+    monkeypatch.setattr(runtime, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(runtime, "os", SimpleNamespace(geteuid=lambda: 1000))
+    assert runtime._same_account(SimpleNamespace(getpeereid=lambda: (1000, 10)))
+    assert not runtime._same_account(SimpleNamespace(getpeereid=lambda: (999, 10)))
+    assert runtime._same_account(SimpleNamespace())
