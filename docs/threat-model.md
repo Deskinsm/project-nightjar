@@ -1,6 +1,6 @@
 # Threat Model
 
-Last reviewed against `main` at `969f69d`. Scope: PX4 software simulation only.
+Last reviewed against `main` at `1a3ed83`. Scope: PX4 software simulation only.
 Every mitigation below names the code that implements it. Anything not yet
 built is listed under residual risk, not as a mitigation.
 
@@ -41,7 +41,7 @@ state. It is not authenticated.
 | T1 | Prompt injection changes mission intent | The planner only parses (`planner.py`). Every mission passes the deterministic `PolicyEngine` and needs human-signed approval. | A policy-compliant but unwanted mission can still be proposed. The human approver is the control. |
 | T2 | Malformed planner output bypasses validation | `StrictModel`: `extra="forbid"`, `allow_inf_nan=False`, discriminated action union, 1–10 actions, mandatory `land`/`return_home` ending | Pydantic lax mode coerces types, for example `"5"` to `5`. The hash is taken after normalization. |
 | T3 | Unknown fields smuggle instructions | `extra="forbid"` on missions, actions and approval payloads | — |
-| T4 | Signed approval for a policy-violating mission | `MavsdkExecutor.validate_mission` re-runs policy. PR #29 (pending) makes `verify_and_consume_approval` re-run it as well, before spending the nonce. | Until #29 merges, the dry-run path relies on `cli.py` running policy first. |
+| T4 | Signed approval for a policy-violating mission | `MavsdkExecutor.validate_mission` re-runs policy. `verify_and_consume_approval` re-runs it too, before spending the nonce, and raises `ApprovalPolicyError` (#29). | A CLI refusal on this path is logged as `approval_invalid`, not `policy_violation`. The path is unreachable through the CLI today. |
 | T5 | Approval replay | One-time nonce in SQLite, `PRIMARY KEY` + `BEGIN IMMEDIATE` (`replay.py`). The approval is bound to executor, time window (≤ 300 s, ±30 s skew) and nonce. | Replay protection is per database. It is not shared across executor hosts. Expired nonces are never pruned. |
 | T6 | Approval-key compromise | Ed25519 verification against a key supplied by the caller, never taken from the envelope (`approval.py`) | **High.** There is no key-custody or rotation process, no key ID in the envelope, and no `keygen`/`approve` CLI. Only the acceptance harness issues approvals, and it writes an unencrypted PEM. |
 | T7 | Policy self-modification | `PolicyLimits` is a frozen dataclass. The CLI uses code defaults, and the policy hash is signed into the approval. | Anyone who can edit the code or the installed package can change the limits. |
