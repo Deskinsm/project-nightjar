@@ -55,6 +55,29 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="nightjar")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    approve = subparsers.add_parser(
+        "approve",
+        help="Review and sign a v2 simulation proposal offline (POSIX only).",
+        allow_abbrev=False,
+    )
+    approve.add_argument("mission", type=Path)
+    approve.add_argument("--home", type=Path, required=True, help="Trusted telemetry snapshot.")
+    approve.add_argument("--executor", choices=("dry-run", "mavsdk"), required=True)
+    approve.add_argument("--installation-id", required=True, help="Administrator-confirmed UUID.")
+    approve.add_argument(
+        "--key-id", required=True, help="Independently confirmed full fingerprint."
+    )
+    approve.add_argument(
+        "--private-key", type=Path, required=True, help="Absolute keygen PEM path."
+    )
+    approve.add_argument("--ttl-seconds", type=int, default=120, help="Default 120, maximum 300.")
+    approve.add_argument(
+        "--output",
+        type=Path,
+        required=True,
+        help="New absolute file under a private parent outside Git.",
+    )
+
     keygen = subparsers.add_parser(
         "keygen", help="Create an encrypted offline Ed25519 key pair (POSIX only)."
     )
@@ -131,6 +154,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
+
+    if args.command == "approve":
+        from nightjar.approve import run_approve
+
+        return run_approve(args)
 
     if args.command == "keygen":
         from nightjar.keygen import run_keygen

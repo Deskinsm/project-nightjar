@@ -1,9 +1,9 @@
 # Proposal 001 · Approval key custody and rotation
 
-**Status — Phase 3A offline key generation.** Single-host software simulation only.
+**Status — Phase 3B offline human approval.** Single-host software simulation only.
 The [administrator API](#offline-administrator-api) is isolated from normal runs.
 The [v2 reservation API](#isolated-v2-reservation) is also isolated.
-Human approval signing, live admission controls and migration
+Live admission controls and migration
 described below remain design work. This addresses T5, T6 and T17 in the
 [threat model](threat-model.md). PR #29 already covers the policy recheck in T4. The baseline is `a51a8ef`.
 
@@ -79,7 +79,7 @@ Keep an isolated test launcher with no normal-run switch to enter test mode.
 
 ## Review and signed bytes
 
-A proposed `nightjar approve` reads the mission and home snapshot once,
+The [offline approval command](#offline-human-approval) reads the mission and home snapshot once,
 validates them and evaluates the same policy as authorization. Show the
 normalized action sequence, limits and budgets, executor, home and frame,
 mission and policy digests, installation, full key ID and proposed lifetime.
@@ -503,3 +503,52 @@ PyCryptodomex 3.24.2 and cryptography 49.0.0 took 0.31–0.58 seconds for
 encrypted DER export and 0.34–0.39 seconds for decryption plus public-key
 comparison. These are local measurements. Unsupported profiles or providers
 must fail without reducing the work factor.
+
+
+## Offline human approval
+
+Use the same POSIX environment and `keygen` extra as [offline key generation](#offline-key-generation).
+This produces a signed v2 envelope for isolated verification. **The current
+`nightjar run` cannot consume v2.** Do not convert it or remove fields.
+The command has no access requirement for the administrator account or
+registry. Signing does not reserve a nonce or contact a simulator.
+
+Obtain the installation UUID and full expected key fingerprint independently
+from the administrator. Set `INSTALLATION_ID` and `KEY_ID` to those public values.
+Use a trusted snapshot from the simulation environment. The example assumes
+the snapshot is at `$HOME/home.json` and the key is from the example above.
+
+```sh
+mkdir -m 700 "$HOME/nightjar-approvals"
+nightjar approve missions/mavsdk_simulation_mission.json \
+  --home "$HOME/home.json" --executor mavsdk \
+  --installation-id "$INSTALLATION_ID" --key-id "$KEY_ID" \
+  --private-key "$HOME/nightjar-keys/reviewer-01/private.pem" \
+  --output "$HOME/nightjar-approvals/review-01.json"
+```
+
+1. Supply a mission with a stable mission ID and a home snapshot with explicit
+   telemetry source. Both must be regular UTF-8 JSON files up to 64 KiB with
+   unique field names. The source label alone cannot prove provenance or
+   freshness. The offline tool cannot check live home.
+2. Enter the passphrase on a private terminal. The command checks the
+   encryption profile before decryption and compares the resulting fingerprint
+   to the expected value. A matching key might already be retired. Only the
+   registry can establish current authority.
+3. Read the normalized actions, budgets, coordinates, executor and digests.
+   Treat the description as an untrusted claim. It is quoted and escaped
+   for display only. Check the installation and full key ID.
+4. Press Enter to cancel. Only exact `APPROVE` signs. The tool checks file
+   metadata again and signs the reviewed in-memory values. A detected change
+   requires a new review. The lifetime starts at confirmation, rounded down
+   to the whole second. A fresh nonce is generated for every proposal.
+5. Protect the resulting file like a short-lived credential. Use a new absolute
+   path under a private directory outside Git. Existing files are never replaced.
+   An interruption during output can leave a usable signature. Quarantine
+   uncertain output and account for its lifetime before issuing another.
+
+The default is 120 seconds. Use `--ttl-seconds` for 1–300 seconds with
+`dry-run`, or 101–300 with `mavsdk`. The latter only supports takeoff,
+hold and land. At the default, **less than 20 seconds** are available to
+reserve a MAVSDK simulation approval. The command reports both UTC deadlines.
+Phase 4 must enforce dispatch timing and replace the old authorization path.
