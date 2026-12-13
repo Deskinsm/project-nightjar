@@ -941,6 +941,67 @@ pre .number {
     grid-template-columns: 1fr;
   }
 }
+#verification {
+  margin-top: 16px;
+  padding: 18px 22px;
+}
+#verifyForm {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+#verifyForm label {
+  flex: 1;
+  min-width: 0;
+  color: #c8d8e8;
+  font-weight: 500;
+}
+#checkpoint {
+  display: block;
+  margin-top: 7px;
+  width: 100%;
+  min-width: 0;
+  padding: 11px 12px;
+  color: inherit;
+  background: #0a111b;
+  border: 1px solid #344655;
+  border-radius: 8px;
+  font: 13px/18px var(--mono);
+}
+#checkpoint:focus {
+  outline: 2px solid var(--mint);
+}
+#verify {
+  background: var(--mint);
+  color: #092620;
+  font-weight: 600;
+  justify-content: center;
+  min-height: 42px;
+}
+#verifyMessage {
+  font-size: 13px;
+  line-height: 1.55;
+}
+#inspectBreak {
+  margin-top: 10px;
+  color: var(--bad);
+}
+#computed code {
+  user-select: all;
+}
+@media (max-width: 620px) {
+  #verification {
+    padding: 15px;
+  }
+  #verifyForm {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #checkpoint {
+    font-size: 16px;
+  }
+}
 </style>
 </head>
 <body>
@@ -1012,6 +1073,17 @@ pre .number {
 <div class="inline name"><h2 id="mission"></h2><span id="outcome" class="pill"></span></div>
 <dl class="metrics" id="metrics"></dl></div>
 </section>
+<section class="panel" id="verification" hidden aria-label="Local integrity check">
+<form id="verifyForm" autocomplete="off">
+<label>Trusted checkpoint <span class="muted">(optional)</span>
+<input id="checkpoint" type="text" autocapitalize="none" spellcheck="false" autocomplete="off"
+ placeholder="Previously saved SHA-256 head" aria-describedby="verifyMessage"></label>
+<button id="verify" class="outline" type="submit">Verify file</button>
+</form>
+<p id="verifyMessage" role="status"></p>
+<button id="inspectBreak" class="outline" hidden>Show first broken line</button>
+<div id="computed" class="hash" hidden></div>
+</section>
 <div id="alert" class="inline notice" hidden><i data-icon="alert"></i><p>Line 3 changed from <b>5 m</b> to <b>8 m</b>. The stored hash stayed the same. Verification stopped here.</p><button id="jump">Inspect line 3</button></div>
 <div class="grid">
 <section class="panel" id="timeline" tabindex="-1">
@@ -1042,13 +1114,13 @@ pre .number {
 <dialog id="guide" aria-labelledby="guide-title">
 <div class="head"><h2 id="guide-title">Reading the evidence</h2><button class="icon" id="close" aria-label="Close guide"><i data-icon="close"></i></button></div>
 <h3>Open a local log</h3><p>Choose a completed mission log or rejections.jsonl. Files stay in this tab. Up to 8 MiB, 5,000 lines and 1 MiB per line. Close file to return to the samples.</p>
-<p>Imported records are always unverified. A readable file may still contain altered, incomplete or misleading data. The JSON view displays the original record. Copying uses your system clipboard.</p>
+<p>Imported records start unverified. Select Verify file to check a v1 chain locally. A readable file may still contain altered, incomplete or misleading data. The JSON view displays the original record. Copying uses your system clipboard.</p>
 <div id="downloadArea"><p>Try an import by saving the selected fictional sample and reopening it with Open JSONL. Its precomputed status will no longer apply.</p>
 <button id="download" class="outline">Save sample JSONL</button></div>
 <h3>Start with the timeline</h3><p>Pick an event to see its recorded fields and JSON. Switch samples to compare outcomes. The replay is a separate refusal for the same mission ID.</p>
 <h3>Try the edited sample</h3><p>Compare the takeoff altitude on line 3 with the original. One changed value breaks the integrity check. Later records are left unchecked.</p>
-<h3>What the checks mean</h3><p>Nightjar’s Python verifier checked these fictional samples when they were built. This page displays the saved results. It does not verify files in your browser.</p>
-<p>A consistent chain can still be rewritten. A checkpoint saved separately lets a reviewer check the history through a specific line. The checkpoints here are illustrative and stored with the examples.</p>
+<h3>What the checks mean</h3><p>Nightjar’s Python verifier checked these fictional samples when they were built. This page displays the saved results. For imported logs, Verify file independently checks the stored bytes and links with Web Crypto.</p>
+<p>A consistent chain can still be rewritten. A checkpoint saved separately lets a reviewer check the history through a specific line. Sample checkpoints are illustrative. For your own logs, save the computed head separately with the file identity when collecting evidence. A head copied from the file under review cannot establish earlier history.</p>
 <p>Neither a log entry nor a matching hash proves human approval. No files are uploaded and no commands are issued.</p>
 </dialog>
 <div id="toast" role="status"></div>
@@ -1201,6 +1273,110 @@ function parseLog(bytes) {
   return { data, lines, ledger, chained: version };
 }
 // End local evidence parser.
+// Browser verifier. Input must come from parseLog (UTF-8, bounds, unique keys and stream checks).
+function compareKeys(a, b) {
+  // Python sorts by Unicode code point, JS defaults to UTF-16 code unit order.
+  for (let i = 0; i < Math.min(a.length, b.length);) {
+    const x = a.codePointAt(i),
+      y = b.codePointAt(i);
+    if (x !== y) return x - y;
+    i += x > 65535 ? 2 : 1;
+  }
+  return a.length - b.length;
+}
+
+function numberText(value, source) {
+  if (!/[.eE]/.test(source)) return String(value);
+  if (Object.is(value, -0)) return "-0.0";
+  if (value !== 0 && (Math.abs(value) < 1e-4 || Math.abs(value) >= 1e16)) {
+    const [mantissa, exponent] = value.toExponential().split("e");
+    return mantissa + "e" + exponent[0] + exponent.slice(1).padStart(2, "0");
+  }
+  return String(value) + (Number.isInteger(value) ? ".0" : "");
+}
+
+// Encode both Python JSON forms in one walk. Original numeric tokens retain
+// integer vs float intent. The exact stored comparison also enforces token order.
+function recordForms(record, line) {
+  const numbers = line.matchAll(/"(?:[^"\\]|\\.)*"|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g);
+  const compact = [],
+    stored = [];
+  let unicodeOK = true;
+  function emit(text, disk = text) {
+    compact.push(text);
+    stored.push(disk);
+  }
+  function string(s) {
+    if (/[\ud800-\udfff]/u.test(s)) unicodeOK = false;
+    const quoted = JSON.stringify(s);
+    emit(
+      quoted,
+      quoted.replace(/[\u007f-\uffff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")),
+    );
+  }
+  function encode(value) {
+    if (typeof value === "string") return string(value);
+    if (typeof value === "number") {
+      let token;
+      do {
+        token = numbers.next().value;
+      } while (!token[1]);
+      return emit(numberText(value, token[1]));
+    }
+    if (value === null || typeof value === "boolean") return emit(String(value));
+    const array = Array.isArray(value);
+    emit(array ? "[" : "{");
+    const keys = Object.keys(value);
+    if (!array) keys.sort(compareKeys);
+    for (const [index, key] of keys.entries()) {
+      if (value === record && key === "record_sha256") {
+        stored.push(', "record_sha256": "' + record.record_sha256 + '"');
+        continue;
+      }
+      if (index) emit(",", ", ");
+      if (!array) {
+        string(key);
+        emit(":", ": ");
+      }
+      encode(value[key]);
+    }
+    emit(array ? "]" : "}");
+  }
+  encode(record);
+  return { unicodeOK, body: compact.join(""), line: stored.join("") + "\n" };
+}
+
+async function verifyLog(log, checkpoint = "", active = () => true) {
+  if (!log.chained || !log.data.length) return { status: "legacy" };
+  if (checkpoint !== "" && !/^[a-f0-9]{64}$/.test(checkpoint)) return { status: "invalid" };
+  if (!globalThis.crypto?.subtle?.digest) return { status: "unavailable" };
+  const encoder = new TextEncoder();
+  async function hash(text) {
+    const bytes = await globalThis.crypto.subtle.digest("SHA-256", encoder.encode(text));
+    return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  let previous = "0".repeat(64),
+    matched = null;
+  for (const [i, r] of log.data.entries()) {
+    if (!active()) return { status: "cancelled" };
+    const bad = (reason) => ({ status: "broken", line: i + 1, reason });
+    if (r.previous_sha256 !== previous) return bad("Previous line hash differs");
+    if (Object.keys(r).length !== 7 || !Object.hasOwn(r, "mission_id"))
+      return bad("Unexpected record fields");
+    // A lone surrogate has no valid UTF-8 representation. JSON.stringify
+    // would otherwise replace it with an escape that Python cannot hash.
+    const raw = log.lines[i];
+    const forms = recordForms(r, raw);
+    if (!forms.unicodeOK) return bad("Invalid Unicode");
+    if (forms.line !== raw) return bad("Stored bytes differ from the v1 format");
+    const [bodyHash, lineHash] = await Promise.all([hash(forms.body), hash(raw)]);
+    if (bodyHash !== r.record_sha256) return bad("Record hash differs");
+    previous = lineHash;
+    if (previous === checkpoint) matched = i + 1;
+  }
+  return { status: checkpoint && !matched ? "mismatch" : "consistent", head: previous, matched };
+}
+// End browser verifier.
 
 const samples = JSON.parse($("samples").textContent);
 let scenario = 0,
@@ -1252,6 +1428,129 @@ function localDescription(row) {
       ];
   }
 }
+let verdict = null,
+  checkId = 0;
+function checkDisplay(result) {
+  verdict = result;
+  const log = local;
+  const status = result?.status;
+  let title = "Unverified",
+    color = "warn",
+    symbol = "dash",
+    chain = "Not checked";
+  let message =
+    "Checks every line in file order, including hidden rows. Supply a separately saved head to check a trusted prefix.";
+  if (!log.chained) {
+    message = "Legacy file. These records have no v1 hash chain to check.";
+    chain = "No chain";
+  } else if (status === "pending") {
+    title = "Checking…";
+    message = "Checking the entire file locally. No data leaves this tab.";
+  } else if (status === "broken") {
+    title = "Chain broken";
+    color = "bad";
+    symbol = "alert";
+    chain = "Line " + result.line;
+    message = result.reason + " at line " + result.line + ". Verification stopped there.";
+  } else if (status === "consistent" || status === "mismatch") {
+    chain = "Consistent";
+    if (status === "mismatch") {
+      title = "Checkpoint mismatch";
+      color = "bad";
+      symbol = "alert";
+      message =
+        "The supplied checkpoint is absent. The chain is internally consistent, but its history does not match that checkpoint.";
+    } else if (result.matched) {
+      title = "Checkpoint matched";
+      color = "good";
+      symbol = "ok";
+      message =
+        "Checkpoint matched through line " +
+        result.matched +
+        " of " +
+        records.length +
+        ". " +
+        (result.matched < records.length ? "Later lines are internally consistent only. " : "") +
+        "Trust depends on the source of the checkpoint.";
+    } else {
+      title = "No checkpoint";
+      message =
+        "Internally consistent. Without a separately trusted checkpoint, deletion of a suffix or a rewritten history can go undetected.";
+    }
+  } else if (status === "unavailable") {
+    message = "Web Crypto unavailable or interrupted. Use the offline Python verifier.";
+  } else if (status === "invalid") {
+    message = "Enter exactly 64 lowercase hexadecimal characters, or leave the checkpoint empty.";
+  }
+  $("outcome").className = "pill " + color;
+  $("outcome").replaceChildren(icon(symbol), title);
+  $("metrics").firstElementChild.replaceWith(
+    metric(
+      "Chain integrity",
+      chain,
+      status === "mismatch" || status === "consistent" ? "good" : color,
+      status === "broken" ? "alert" : chain === "Consistent" ? "shield" : "dash",
+    ),
+  );
+  $("verifyMessage").textContent = message;
+  $("verifyMessage").className =
+    status === "broken" || status === "mismatch" || status === "invalid" ? "bad" : "muted";
+  $("inspectBreak").hidden = status !== "broken";
+  $("computed").hidden = !result?.head;
+  $("computed").replaceChildren(
+    ...(result?.head ? [hashItem("Computed head · SHA-256", result.head)] : []),
+  );
+  $("verify").disabled = status === "pending";
+  $("verify").textContent = status === "pending" ? "Checking…" : "Verify file";
+}
+function resetCheck() {
+  checkId++;
+  $("verification").hidden = !local;
+  $("checkpoint").value = "";
+  if (!local) {
+    verdict = null;
+    return;
+  }
+  $("verifyForm").hidden = !local.chained;
+  checkDisplay(null);
+}
+function refreshVerdict(result) {
+  checkDisplay(result);
+  if (visible.length) {
+    drawPage(page);
+    choose(selected);
+  }
+}
+$("checkpoint").oninput = () => {
+  checkId++;
+  if (verdict) refreshVerdict(null);
+};
+$("verifyForm").onsubmit = async (event) => {
+  event.preventDefault();
+  if (!local?.chained) return;
+  const ticket = ++checkId,
+    log = local;
+  const active = () => ticket === checkId && local === log;
+  const checkpoint = $("checkpoint").value;
+  refreshVerdict({ status: "pending" });
+  let result;
+  try {
+    result = await verifyLog(log, checkpoint, active);
+  } catch {
+    result = { status: "unavailable" };
+  }
+  if (active() && $("checkpoint").value === checkpoint) refreshVerdict(result);
+};
+$("inspectBreak").onclick = () => {
+  if (verdict?.status !== "broken") return;
+  $("filter").selectedIndex = 0;
+  $("identity").value = "";
+  $("reason").value = "";
+  selected = verdict.line - 1;
+  refresh();
+  focusSection("detail");
+};
+
 function importMode(enabled) {
   $("scenario").parentElement.hidden = enabled;
   $("leave").hidden = !enabled;
@@ -1260,7 +1559,7 @@ function importMode(enabled) {
   $("alert").hidden = true;
   $("refine").hidden = !local?.ledger;
   $("intro").textContent = enabled
-    ? "Local file · Read-only · Integrity has not been checked."
+    ? "Local file · Read-only · No authorization granted."
     : "Explore synthetic audit logs and precomputed integrity checks.";
   $("problem").hidden = true;
   $("filter").parentElement.hidden = Boolean(local?.ledger);
@@ -1292,6 +1591,7 @@ function showLog(file, log) {
       String(new Set(records.map((r) => (log.ledger ? r.details.reason_code : r.event))).size),
     ),
   );
+  resetCheck();
   if (log.ledger) {
     options(
       "reason",
@@ -1352,7 +1652,7 @@ function localDetail(r) {
     el(
       "p",
       "note",
-      "Values are reported by the file. Use nightjar audit verify with a trusted checkpoint to check a chained log.",
+      "Values are reported by the file. Chain consistency alone cannot establish authorization or prove that an event occurred.",
     ),
   );
 }
@@ -1480,6 +1780,7 @@ function loadSample(n, line) {
   local = null;
   raw = false;
   importMode(false);
+  resetCheck();
   scenario = n;
   $("scenario").value = String(n);
   const sample = samples[n],
@@ -1579,9 +1880,21 @@ function drawPage(number) {
     }),
   );
 }
-// Display fixture results only. The offline Python verifier checks the stored bytes.
+// Sample verdicts never apply to imported records.
 function integrity(i) {
-  if (local) return ["warn", "dash", "Unverified"];
+  if (local) {
+    if (verdict?.status === "broken") {
+      if (i + 1 === verdict.line) return ["bad", "alert", "Failed"];
+      if (i + 1 > verdict.line) return ["muted", "dash", "Unchecked"];
+      return ["good", "ok", "Consistent"];
+    }
+    if (verdict?.status === "mismatch") return ["warn", "alert", "Checkpoint absent"];
+    if (verdict?.status === "consistent") {
+      if (verdict.matched && i < verdict.matched) return ["good", "lock", "Checkpoint covered"];
+      return ["good", "ok", "Consistent"];
+    }
+    return ["warn", "dash", "Unverified"];
+  }
   const failure = samples[scenario].failed;
   if (i + 1 === failure) return ["bad", "alert", "Hash mismatch"];
   if (failure && i + 1 > failure) return ["muted", "dash", "Unchecked"];

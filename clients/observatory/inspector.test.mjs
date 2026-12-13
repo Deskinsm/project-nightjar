@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -110,4 +111,58 @@ test("bounds file sizes, record counts, depth and complexity", () => {
     () => read(line({ details: { large: Array(11000).fill(1) } })),
     /complex/,
   );
+});
+
+const implementation = html.slice(
+  html.indexOf("// Browser verifier."),
+  html.indexOf("// End browser verifier."),
+);
+const buildVerifier = (crypto) =>
+  runInNewContext(implementation + "\nverifyLog", { TextEncoder, crypto });
+const verify = buildVerifier(webcrypto);
+const complete = read(samples[0].rows.join(""));
+
+test("Web Crypto reproduces Python heads for every intact example", async () => {
+  for (const sample of samples.slice(0, 3)) {
+    const result = await verify(read(sample.rows.join("")), sample.head);
+    assert.equal(result.status, "consistent");
+    assert.equal(result.head, sample.head);
+    assert.equal(result.matched, sample.rows.length);
+  }
+});
+test("detects first edited line, deletion, ordering and noncanonical bytes", async () => {
+  const [a, b, c] = complete.lines;
+  for (const [rows, line] of [
+    [samples[3].rows, 3],
+    [[a, c], 2],
+    [[b, a], 1],
+    [[a, b, b], 3],
+    [[a, b, c.replace("5.0", "5")], 3],
+    [[a.replace("\n", "\r\n")], 1],
+    [[a.replace("{", '{ "extra": 1, ')], 1],
+  ]) {
+    const result = await verify(read(rows.join("")));
+    assert.equal(result.status, "broken");
+    assert.equal(result.line, line);
+  }
+});
+test("prefix growth, truncation, and mismatched or invalid checkpoints", async () => {
+  const prefix = read(complete.lines.slice(0, 3).join(""));
+  const first = await verify(prefix);
+  assert.equal(first.matched, null);
+  assert.equal((await verify(complete, first.head)).matched, 3);
+  assert.equal((await verify(prefix, samples[0].head)).status, "mismatch");
+  assert.equal((await verify(complete, " ")).status, "invalid");
+  assert.equal(
+    (await verify(complete, "0".repeat(64) + "extra")).status,
+    "invalid",
+  );
+});
+test("legacy, unavailable crypto and cancellation never pass", async () => {
+  assert.equal((await verify(read(line()))).status, "legacy");
+  assert.equal(
+    (await buildVerifier(undefined)(complete)).status,
+    "unavailable",
+  );
+  assert.equal((await verify(complete, "", () => false)).status, "cancelled");
 });

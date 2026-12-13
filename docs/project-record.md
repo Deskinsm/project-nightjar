@@ -167,6 +167,29 @@ tail with LF. A mixed file still fails verification. Preserve the original
 as evidence and start a new file with writers stopped. The acceptance
 harness checks mission outcomes separately from this offline integrity check.
 
+### Observatory offline verification
+
+The Evidence Inspector keeps precomputed sample results separate from local imports.
+Opening a file starts a new, unverified view. **Verify file** checks the full imported
+v1 stream in file order, regardless of filters or pagination. The inspector uses
+Web Crypto locally and does not save checkpoints. Legacy files remain viewable.
+Use `nightjar audit verify PATH --checkpoint HEX` on the original file when Web
+Crypto is unavailable or the inspector cannot import it. Browser import rules
+include UTC timestamp syntax, numeric magnitude and complexity limits, an 8 MiB
+file limit and a 5,000-record limit. Import rejection alone does not establish tampering.
+
+The browser reproduces both Python JSON encodings, preserving distinctions such
+as `5` and `5.0`. It checks the canonical record digest, exact stored representation
+and previous-line link, hashing each physical line including its LF. Verification
+stops at the first break. Remaining lines have no verdict.
+
+An independently retained checkpoint can anchor the prefix ending at the matching
+line. Later appends must still be internally consistent. A missing checkpoint is
+reported separately from a broken chain. Copying the head from the file under
+review cannot establish its prior history. Without a trusted checkpoint, suffix
+truncation and complete rewrites can pass. These checks establish neither the
+writer’s identity nor mission authorization.
+
 ### Canonical Hashing
 
 Mission and policy objects are serialized canonically and hashed with SHA-256.
