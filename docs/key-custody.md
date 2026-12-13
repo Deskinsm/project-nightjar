@@ -596,6 +596,26 @@ integration tests before cutover.
    inside it. Failure, a stale result or an exception leaves admission closed.
    The supervisor never writes enabled state.
 
+### Registry changes during admission
+
+Each registry enable writes a fresh UUID to the protected control file,
+including when re-enabling the same key. Earlier control files still load.
+The supervisor requires a fresh enable before it can use one. The UUID is
+local control metadata and leaves approval bytes and the database unchanged.
+
+Before admission and again before a successful synthetic handoff, the
+supervisor checks enabled state, the complete pin against SQLite and the
+enable UUID. A mismatch, timeout or unreadable state invalidates the current
+session and pending work. Restoring access alone cannot reopen it. A late
+read from an old session cannot close or authorize a newer session.
+
+The registry writer lock spans verification through the in-memory decision.
+All blocking reads happen outside the supervisor gate. Cooperating direct
+registry stops and revocations take effect at the next check. An operation
+that won the lock first can finish its decision. For immediate closure call
+`Supervisor.stop()` first. It takes neither the registry lock nor SQLite.
+There is no background watcher or protection against restored control files.
+
 ### Synthetic handoff only
 
 The trusted host keeps the saved receipt as the session identity. Supply it

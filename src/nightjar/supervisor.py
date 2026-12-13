@@ -11,9 +11,12 @@ import math
 import secrets
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass
 from queue import SimpleQueue
 from typing import Protocol
+from uuid import UUID
 
 from nightjar.key_registry import Pin
 
@@ -24,7 +27,7 @@ class Controls(Protocol):
     """OfflineRegistry on POSIX, isolated control doubles in portable tests."""
 
     def stop(self) -> None: ...
-    def inspect(self, *, require_enabled: bool) -> Pin: ...
+    def enabled_session(self) -> AbstractContextManager[tuple[Pin, UUID]]: ...
 
 
 @dataclass(frozen=True, eq=False)
@@ -59,7 +62,7 @@ class Supervisor:
         self._management = threading.Lock()
         self._stops: SimpleQueue[None] = SimpleQueue()
         self._epoch: StopReport | None = None
-        self._active: Pin | None = None
+        self._active: tuple[Pin, UUID] | None = None
         self._pending: _Pending | None = None
         self._handoffs = 0
 
@@ -124,16 +127,38 @@ class Supervisor:
                     or self._active is not None
                 ):
                     return False
-            observed = self._controls.inspect(require_enabled=True)
-            if not observed.key_id or observed != expected:
-                return False
-            with self._gate:
-                if saved is not self._epoch or not self._stops.empty():
+            with self._controls.enabled_session() as observed:
+                pin, _ = observed
+                if not pin.key_id or pin != expected:
                     return False
-                self._active = observed
-                return True
+                with self._gate:
+                    if saved is not self._epoch or not self._stops.empty():
+                        return False
+                    self._active = observed
+                    return True
         finally:
             self._management.release()
+
+    @contextmanager
+    def _checked(self, session: StopReport) -> Iterator[bool]:
+        """Refresh outside the gate. Hold registry writer exclusion through the decision."""
+        with self._gate:
+            expected = self._active
+        with ExitStack() as stack:
+            try:
+                matches = stack.enter_context(self._controls.enabled_session()) == expected
+            except Exception:  # noqa: BLE001 - unavailable controls invalidate this session
+                matches = False
+            with self._gate:
+                if self._epoch is not session or self._active is None or not self._stops.empty():
+                    yield False
+                elif not matches:
+                    self._active = None
+                    self._pending = None
+                    self._epoch = None
+                    yield False
+                else:
+                    yield True
 
     def begin_check(
         self, session: StopReport, *, deadline: float, expires_at: float
@@ -153,6 +178,14 @@ class Supervisor:
                 or time.time() >= expires_at
             ):
                 return None
+        with self._checked(session) as valid:
+            if (
+                not valid
+                or self._pending is not None
+                or time.monotonic() >= deadline
+                or time.time() >= expires_at
+            ):
+                return None
             self._pending = request
             return request.request_id
 
@@ -164,10 +197,16 @@ class Supervisor:
             pending = self._pending
             if pending is None or pending.request_id != request_id:
                 return
+            session = self._epoch
+            if passed is not True or session is None:
+                self._pending = None
+                return
+        with self._checked(session) as valid:
+            if not valid or self._pending is not pending:
+                return
             self._pending = None
             if (
-                passed is True
-                and self._active is not None
+                self._active is not None
                 and time.monotonic() < pending.deadline
                 and time.time() < pending.expires_at
                 and self._stops.empty()

@@ -3,7 +3,7 @@ import os
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
@@ -23,9 +23,14 @@ class Controls:
             installation_id=uuid4(), generation=1, key_id="1" * 64, history_sha256="2" * 64
         )
         self.enabled = True
+        self.enable_id = uuid4()
 
     def stop(self):
         self.enabled = False
+
+    @contextmanager
+    def enabled_session(self):
+        yield self.inspect(require_enabled=True), self.enable_id
 
     def inspect(self, *, require_enabled):
         assert require_enabled
@@ -239,8 +244,10 @@ def test_stalled_process_cannot_block_stop_or_reuse_epoch(tmp_path, running):
     assert host.handoffs == 1
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX offline administrator permissions")
-def test_real_registry_stop_independent_of_database(tmp_path):
+@pytest.fixture
+def live(tmp_path):
+    if os.name != "posix":
+        pytest.skip("POSIX offline administrator permissions")
     admin, state = tmp_path.resolve() / "admin", tmp_path.resolve() / "state"
     for folder in (admin, state):
         folder.mkdir(mode=0o700)
@@ -251,6 +258,39 @@ def test_real_registry_stop_independent_of_database(tmp_path):
     initial = host.publish_stop(host.stop())
     registry.enable(pin)
     assert host.enable(initial, pin)
+    return host, registry, pin, initial
+
+
+@pytest.mark.parametrize("stage", ["begin", "finish"])
+@pytest.mark.parametrize("operation", ["stop", "revoke", "reenable", "rotate"])
+def test_direct_registry_change_invalidates_session(live, stage, operation):
+    host, registry, pin, session = live
+    if stage == "finish":
+        request = begin(host, session)
+        assert request
+    if operation == "revoke":
+        registry.revoke(pin, operator="admin")
+    elif operation == "rotate":
+        new = Ed25519PrivateKey.generate().public_key()
+        replacement = registry.rotate(pin, new, confirmed=fingerprint(new), operator="admin")
+        registry.enable(replacement)
+    else:
+        registry.stop()
+        if operation == "reenable":
+            registry.enable(pin)
+    if stage == "begin":
+        assert begin(host, session) is None
+    else:
+        host.finish_check(request, passed=True)
+        assert host.handoffs == 0
+    if operation == "stop":
+        registry.enable(pin)
+    assert begin(host, session) is None
+
+
+def test_real_registry_stop_independent_of_database(live):
+    host, registry, pin, initial = live
+    admin = registry.control.parent
     with closing(sqlite3.connect(registry.database)) as db:
         db.execute("BEGIN IMMEDIATE")
         with (admin / "admin.lock").open("a+b") as lock:
@@ -321,3 +361,79 @@ def test_stop_never_waits_for_recovery(running):
         finally:
             release.set()
         assert completion.result()
+
+
+@pytest.mark.parametrize("stage", ["begin", "finish"])
+@pytest.mark.parametrize("late_failure", [False, True])
+def test_stop_bypasses_stalled_refresh_and_old_read_cannot_affect_reopen(
+    running, monkeypatch, stage, late_failure
+):
+    host, controls, session = running
+    if stage == "finish":
+        work = begin(host, session)
+        assert work
+    entered, release = Event(), Event()
+    original = controls.inspect
+
+    def stall(*, require_enabled):
+        value = original(require_enabled=require_enabled)
+        entered.set()
+        assert release.wait(8)
+        if late_failure:
+            raise OSError("late read failure")
+        return value
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            with monkeypatch.context() as patch:
+                patch.setattr(controls, "inspect", stall)
+                if stage == "finish":
+                    delayed = pool.submit(host.finish_check, work, passed=True)
+                else:
+                    delayed = pool.submit(begin, host, session)
+                assert entered.wait(5)
+                before = time.monotonic()
+                assert host.stop().closed
+                assert time.monotonic() - before < 2
+            fresh = start(host, controls)
+            current = begin(host, fresh)
+            assert current
+        finally:
+            release.set()
+        assert delayed.result() is None
+    assert host.handoffs == 0
+    host.finish_check(current, passed=True)
+    assert host.handoffs == 1
+
+
+@pytest.mark.parametrize("stage", ["begin", "finish"])
+def test_failed_refresh_latches_closed(running, monkeypatch, stage):
+    host, controls, session = running
+    if stage == "finish":
+        work = begin(host, session)
+        assert work
+
+    def busy(*, require_enabled):
+        raise TimeoutError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(controls, "inspect", busy)
+        if stage == "begin":
+            assert begin(host, session) is None
+        else:
+            host.finish_check(work, passed=True)
+    assert host.handoffs == 0
+    assert begin(host, session) is None
+    assert not host.enable(session, controls.pin)
+
+
+def test_legacy_control_requires_fresh_enable(live):
+    host, registry, pin, session = live
+    legacy = registry._load().model_copy(update={"enable_id": None})
+    registry.control.write_bytes(legacy.encoded())
+    assert registry.inspect(require_enabled=True) == pin
+    assert begin(host, session) is None
+    saved = host.publish_stop(host.stop())
+    registry.enable(pin)
+    assert host.enable(saved, pin)
+    assert begin(host, saved)

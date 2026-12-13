@@ -54,6 +54,12 @@ class _Control(_Model):
     enabled: bool
     current: Pin
     pending: _Intent | None = None
+    enable_id: UUID | None = None
+
+    def encoded(self) -> bytes:
+        # Keep the canonical encoding of controls written before Phase 4A.
+        excluded = {"enable_id"} if self.enable_id is None else set()
+        return self.model_dump_json(exclude=excluded).encode()
 
 
 def fingerprint(key: Ed25519PublicKey) -> str:
@@ -102,7 +108,7 @@ def _sync_directory(path: Path) -> None:
 
 
 def _publish(path: Path, control: _Control) -> None:
-    data = control.model_dump_json().encode()
+    data = control.encoded()
     if len(data) > 4096:
         raise RegistryError("Oversized control file")
     temp = None
@@ -275,7 +281,7 @@ class OfflineRegistry:
         control = _Control.model_validate_json(data)
         if control.enabled and (control.pending or not control.current.key_id):
             raise RegistryError("Inconsistent control state")
-        if control.model_dump_json().encode() != data or control.database != str(self.database):
+        if control.encoded() != data or control.database != str(self.database):
             raise RegistryError("Invalid control file or database path")
         return control
 
@@ -318,6 +324,20 @@ class OfflineRegistry:
                 raise RegistryError("Pending change or stopped registry")
             self._verify(state.current)
             return state.current
+
+    @contextmanager
+    def enabled_session(self) -> Iterator[tuple[Pin, UUID]]:
+        """Keep cooperating registry writers out through one in-memory decision.
+
+        Finish all SQLite work before yielding. The caller must not perform
+        blocking I/O or wait for a worker inside this context.
+        """
+        with self._locked():
+            state = self._load()
+            if not state.enabled or state.enable_id is None:
+                raise RegistryError("Fresh registry enable required")
+            self._verify(state.current)
+            yield state.current, state.enable_id
 
     def rotate(self, expected: Pin, key: Ed25519PublicKey, *, confirmed: str, operator: str) -> Pin:
         return self._change(expected, _confirm(key, confirmed), operator)
@@ -410,4 +430,4 @@ class OfflineRegistry:
             if state.pending or state.current != expected or not expected.key_id:
                 raise RegistryError("Cannot enable")
             self._verify(expected)
-            _publish(self.control, state.model_copy(update={"enabled": True}))
+            _publish(self.control, state.model_copy(update={"enabled": True, "enable_id": uuid4()}))
