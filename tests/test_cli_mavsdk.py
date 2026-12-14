@@ -4,11 +4,12 @@ import asyncio
 import json
 import os
 import runpy
+import socket
 import sqlite3
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -268,16 +269,16 @@ def test_stalled_setup_deadline_is_not_reset(c, monkeypatch):
     assert json.loads(c.log.read_text().splitlines()[-1])["event"] == "mission_failed"
 
 
-def test_stop_with_registry_check_blocked(c, monkeypatch):
-    from contextlib import contextmanager
-
+@pytest.mark.parametrize("prior", [0, 1], ids=["before-arm", "before-takeoff"])
+def test_stop_with_registry_check_blocked(c, monkeypatch, prior):
+    """Local stop wins even while the registry lock prevents durable publication."""
     entered, release = Event(), Event()
     original = supervised_run.confirmed_reservation
 
     @contextmanager
     def stalled(*args):
         with original(*args) as binding:
-            if c.host.handoffs == 1:
+            if c.host.handoffs == prior:
                 entered.set()
                 assert release.wait(5)
             yield binding
@@ -292,7 +293,8 @@ def test_stop_with_registry_check_blocked(c, monkeypatch):
         finally:
             release.set()
         assert future.result(timeout=4) == 4
-    assert c.host.handoffs == 1 and c.model.phase == "ground"
+    assert reason(c) == "admission_closed" and count(c) == 1
+    assert c.host.handoffs == prior and c.model.phase == "ground"
 
 
 def test_home_changed_after_first_transition(c, monkeypatch):
@@ -342,3 +344,99 @@ def test_wrong_host_cannot_enable_even_after_fresh_session(c):
     reopen(c)
     assert run(c) == 0
     assert json.loads(c.log.read_text().splitlines()[0])["details"]["executor"] == "mavsdk-sim"
+
+
+def test_queued_socket_request_cannot_cross_session(c):
+    """Queue the complete request before stop. Only accept it after re-enable."""
+    endpoint = supervised_run._endpoint().with_name("simulation.sock")
+    with (
+        supervised_run.listener(c.host, c.session) as serve,
+        socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client,
+    ):
+        client.settimeout(5)
+        client.connect(str(endpoint))
+        client.sendall(len(c.proposal).to_bytes(4, "big") + c.proposal + c.data)
+        client.shutdown(socket.SHUT_WR)
+        reopen(c)
+        serve()
+        assert client.recv(1) == bytes([4])
+    assert reason(c) == "admission_closed"
+    assert count(c) == c.host.handoffs == 0
+    assert not c.log.exists() and c.model.phase == "ground"
+    # Only an explicit new submission can use this still-unspent approval.
+    assert run(c) == 0 and count(c) == 1 and c.host.handoffs == 2
+
+
+@pytest.mark.parametrize("prior", [0, 1], ids=["before-arm", "before-takeoff"])
+@pytest.mark.parametrize("pause", ["before-check", "stale-confirmation"])
+def test_delayed_handoff_cannot_cross_session(c, monkeypatch, prior, pause):
+    """A delayed worker cannot reuse authority from an earlier session."""
+    waiting, resume = Event(), Event()
+    original = supervised_run.confirmed_reservation
+
+    def wait_for_new_session():
+        waiting.set()
+        assert resume.wait(10)
+
+    @contextmanager
+    def delay(*args):
+        if c.host.handoffs == prior:
+            if pause == "stale-confirmation":
+                # Fault injection only. Release the real lock early so the entire
+                # session can change before the gate receives the old binding.
+                with original(*args) as old_binding:
+                    pass
+                wait_for_new_session()
+                yield old_binding
+                return
+            wait_for_new_session()
+        with original(*args) as binding:
+            yield binding
+
+    monkeypatch.setattr(supervised_run, "confirmed_reservation", delay)
+    with ThreadPoolExecutor(1) as pool:
+        job = pool.submit(run, c)
+        try:
+            assert waiting.wait(5)
+            assert count(c) == 1
+            assert c.model.phase == ("armed" if prior else "ground")
+            start = time.monotonic()
+            stopped = c.host.stop()
+            assert stopped.closed and time.monotonic() - start < 2
+            c.session = c.host.publish_stop(stopped)
+            c.registry.enable(c.pin)
+            assert c.host.enable(c.session, c.pin)
+        finally:
+            resume.set()
+        assert job.result(timeout=5) == 4
+    assert reason(c) == "admission_closed"
+    assert c.host.handoffs == prior and c.model.phase == "ground"
+    last = json.loads(c.log.read_text().splitlines()[-1])
+    assert last["event"] == "mission_failed"
+    assert last["details"]["recovery_status"] == ("disarm_accepted" if prior else "not_required")
+    assert run(c) == 4 and reason(c) == "approval_replay"
+    assert count(c) == 1 and c.host.handoffs == prior
+
+
+def test_lost_ack_and_failed_recovery_cannot_claim_completion(c, monkeypatch):
+    async def lost_ack():
+        assert c.host.stop().closed
+        raise mav.MavsdkExecutorError("Lost acknowledgement")
+
+    async def failed_recovery():
+        raise TimeoutError("No recovery confirmation")
+
+    monkeypatch.setattr(c.model, "acknowledge_takeoff", lost_ack)
+    monkeypatch.setattr(c.model, "land", failed_recovery)
+    assert run(c) == 5
+    assert c.host.handoffs == 2 and count(c) == 1
+    assert c.model.phase == "air"
+    with c.log.open("rb") as stream:
+        verify_audit(stream)
+    records = list(map(json.loads, c.log.read_text().splitlines()))
+    assert all(record["event"] != "mission_completed" for record in records)
+    assert records[-1]["event"] == "mission_failed"
+    details = records[-1]["details"]
+    assert details["error"] == "Lost acknowledgement"
+    assert details["recovery_status"] == "failed"
+    assert details["recovery_error_type"] == "TimeoutError"
