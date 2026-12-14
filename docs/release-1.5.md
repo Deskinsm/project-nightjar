@@ -1,8 +1,100 @@
 # Nightjar 1.5 simulation release checklist
 
-**Unreleased.** This is a review candidate for the local model. The external
-PX4 boundary and new PX4 acceptance evidence are open. Historical results for
-`v1.0.0-sim` do not establish those properties for this revision.
+**Hold publication.** The merged model has passed CI. External simulator
+ordering, PX4 software acceptance and final review remain open. Keep
+external dispatch disabled. Historical `v1.0.0-sim` results apply only to
+that release.
+
+[Release checklist](#release-checklist) · [Review history](#review-history) ·
+[Reproduce the model evidence](#reproduce-the-model-evidence)
+
+## Release checklist
+
+Bump the package version from `0.1.1` to the approved release version
+before selecting the final candidate. The bump changes the commit and
+requires a fresh run of every check, including evidence collection.
+
+Copy this checklist into the release review outside the candidate tree.
+Record the full merged commit, reviewer, UTC date, result and evidence link
+for each item. Leave missing or ambiguous evidence open. If the candidate
+changes, review the diff and repeat the checks against the new revision.
+
+- [ ] **Independent human sign-off.** Have an independent human reviewer
+  reconcile the [review history](#review-history)
+  with the candidate, including the five follow-up diffs. Record how each
+  finding was resolved and who checked it. Rehearse the
+  [upgrade procedure](key-custody.md#installation-purpose) with disposable
+  data. Confirm the old installation stays stopped, its evidence is retained
+  offline, and missing purpose or a mismatched host fails closed. Verify
+  fresh directories, installation ID, key, independent pin and approvals.
+  Retain the [migration evidence](#migration-evidence) with the review record.
+- [ ] **External simulator boundary.** Apply the
+  [acceptance criteria](simulator-boundary.md) before enabling external
+  dispatch. Retain predeclared limits, clock uncertainty and independent
+  traces for both stop orderings, stale queued work and independent recovery.
+  A model pass cannot close this item.
+- [ ] **Supervised PX4 software acceptance.** After the boundary review,
+  collect fresh success, replay rejection, interruption and recovery runs.
+  Have an independent reviewer reconcile each simulator trace with host
+  decisions, reservation deltas, logs and final state. Retain failed trials.
+- [ ] **Merged revision and publication.** Repeat the [checks below](#reproduce-the-model-evidence)
+  and external checks on the final merged revision. Record CI links,
+  dependency versions, skips and both transport results. Check the distribution
+  name and version in the built package against the approved release metadata.
+  Verify the proposed tag resolves to the reviewed commit and independently
+  compare the staged attachments to retained digests before publication.
+
+Physical aircraft, hardware tests and other domains are outside this release.
+
+## Migration evidence
+
+Keep a private rehearsal record outside the release bundle. Retain these
+artifacts with the source and destination revisions and installation IDs.
+
+- The old host’s durable stop result and archived `control.json` showing
+  `enabled: false`. Record the old pin from the original software when
+  available. The pin returned by `inspect()` alone cannot establish stop state.
+- SHA-256 digests of the archived old controls, database, approvals,
+  checkpoints and logs. Keep the digest list separately from the archive.
+- The new pin JSON showing its purpose, installation ID and key ID.
+  Compare it with the independently retained administrator pin.
+- Separate refusal outputs for missing purpose and a mismatched host.
+  Include corresponding ledger entries when emitted. For refusals before
+  request handling, record the failing step and error. An absent ledger
+  entry alone cannot demonstrate refusal.
+
+## Review history
+
+**Claude, an AI assistant, wrote all eleven reviews below at the project
+owner’s request.** The owner’s GitHub account (`Deskinsm`) posted them,
+so GitHub displays that account as the author. These comments document
+AI review of the design and code. They do not satisfy the independent
+human sign-off required above.
+
+Baseline [`efea447`](https://github.com/Deskinsm/project-nightjar/commit/efea447ae7ce20f3b5d263d218560cdc4f838e75)
+merged #43. [All six CI jobs passed](https://github.com/Deskinsm/project-nightjar/actions/runs/49223745886).
+Python 3.12 reported 395 passes and two skips. All 15 Node tests passed.
+The Windows job runs a subset. The package version at this baseline is
+`0.1.1`. These counts describe the baseline only.
+
+Each PR link opens the latest review comment used in this audit. The middle
+column names the commit discussed in that comment. The last column compares
+it with the PR head at merge. A matching revision establishes review coverage
+for that change alone.
+
+| Review and scope | Reviewed | PR head and follow-up |
+| --- | --- | --- |
+| [#33](https://github.com/Deskinsm/project-nightjar/pull/33#pullrequestreview-6320725262) Registry and revocation | `075c057` | [`b37f7d9`](https://github.com/Deskinsm/project-nightjar/compare/075c057..b37f7d9) Revocation intent before SQLite access, key checks and database path validation. Canonical database path checks moved from construction to use. #35 retested the locked-database revocation case. |
+| [#34](https://github.com/Deskinsm/project-nightjar/pull/34#pullrequestreview-6320725311) Key validation | `07b0f9d` | [`991a266`](https://github.com/Deskinsm/project-nightjar/compare/07b0f9d..991a266) Unavailable PyNaCl bindings cause refusal. The diagnostic `Invalid Ed25519 public point` also covers this installation failure. |
+| [#35](https://github.com/Deskinsm/project-nightjar/pull/35#pullrequestreview-6320953701) Reservation and replay | `be8dcd2` | Same revision |
+| [#36](https://github.com/Deskinsm/project-nightjar/pull/36#pullrequestreview-6321218148) Key generation | `5fe6749` | [`f856fe6`](https://github.com/Deskinsm/project-nightjar/compare/5fe6749..f856fe6) Passphrase minimum and private key write ordering. |
+| [#37](https://github.com/Deskinsm/project-nightjar/pull/37#pullrequestreview-6321496905) Human review | `9a2486c` | [`ec50d70`](https://github.com/Deskinsm/project-nightjar/compare/9a2486c..ec50d70) Home capture age display and minimum approval lifetime. |
+| [#38](https://github.com/Deskinsm/project-nightjar/pull/38#pullrequestreview-6321826210) Stop and session checks | `d2ed477` | Same revision |
+| [#39](https://github.com/Deskinsm/project-nightjar/pull/39#pullrequestreview-6322488597) Local host and client | `6670c0c` | Same revision |
+| [#40](https://github.com/Deskinsm/project-nightjar/pull/40#pullrequestreview-6322930772) In-process model | `a82cb02` | Same revision |
+| [#41](https://github.com/Deskinsm/project-nightjar/pull/41#pullrequestreview-6324723571) Installation purpose | `2aac26a` | Same revision |
+| [#42](https://github.com/Deskinsm/project-nightjar/pull/42#pullrequestreview-6325164882) Evidence provenance | `bdd6b2b` | Same revision |
+| [#43](https://github.com/Deskinsm/project-nightjar/pull/43#pullrequestreview-6325345110) Simulator criteria | `780d723` | [`702dcee`](https://github.com/Deskinsm/project-nightjar/compare/780d723..702dcee) Stale confirmation and lock-held tests, plus the test map. |
 
 ## Proposed release notes
 
@@ -24,8 +116,14 @@ Use a clean checkout on POSIX. The fixture creates disposable keys and
 synthetic inputs. It never needs an operator's keys or a running PX4
 instance. It signs with an ephemeral fixture key, so this exercise does
 not test human passphrase entry. Keep each output directory new.
+Compare HEAD with the full candidate SHA from the review record. Stop if
+it differs or Git status prints changes. Record tool versions and results.
 
 ```sh
+git rev-parse HEAD
+git status --porcelain --untracked-files=all
+python --version
+node --version
 python -m pip install -e ".[dev]"
 python -m pip check
 ruff check .
@@ -74,19 +172,19 @@ unchanged throughout. These checks assume trusted Git and Python environments
 and cannot detect every transient change. Discard earlier bundles from
 `490eea4` and regenerate on the exact reviewed release commit.
 
-## Remaining release gates
+## Inspect the candidate bundles
 
-Use the [external simulator acceptance criteria](simulator-boundary.md)
-to review the external simulation gates. Local regression tests alone
-cannot close either gate.
-
-- [ ] Independent review of provisioning, migration, purpose checks and evidence.
-- [ ] Demonstrate bounded handoff and stop ordering at the external simulator
-  boundary, including stale queued work and independent recovery. Keep
-  external command dispatch disabled until verified.
-- [ ] Run supervised PX4 software acceptance on the reviewed commit and
-  independently inspect success, rejection, interruption and recovery logs.
-- [ ] Repeat all checks on the merged revision. Verify dependency versions,
-  distribution metadata, tag and attached evidence before publication.
-
-Physical aircraft, hardware tests and other domains are outside this release.
+1. Capture the SHA-256 digest of each original `manifest.json` separately
+   at collection time. Verify it against that trusted copy before relying
+   on any embedded digest. Reject unexpected files, missing files and
+   mismatched hashes. Exclude private keys, databases and operator data.
+2. Check `commit`, `source_changed` (false), `transport`, `scope`, Python
+   and dependency versions against the collection record. Reconcile each
+   scenario with the table above. Compare outcomes across transports.
+   Fresh keys, signatures and timestamps make bundle bytes differ.
+3. Verify each JSONL chain with the
+   [offline verifier](../README.md#verify-audit-evidence-offline).
+   Compare both the final head and record count with the trusted manifest.
+   A checkpoint match alone allows later appends. Check that replay uses
+   the identical signed envelope and that each refusal has the expected
+   ledger entry. Preserve the original artifacts for independent review.

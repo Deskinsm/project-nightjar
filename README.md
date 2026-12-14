@@ -171,8 +171,9 @@ See [the chain format and limits](docs/project-record.md#audit-chain-verificatio
 
 ## Reproducible model evidence
 
-The [1.5 release checklist](docs/release-1.5.md) covers six synthetic
-scenarios, their expected outcomes and how to collect a review bundle.
+The [1.5 release checklist](docs/release-1.5.md) documents Claude’s AI reviews
+and how to reproduce six synthetic scenarios. Independent human sign-off
+and external simulator validation remain open.
 The [architecture](docs/architecture.md) explains which checks occur
 before and after reservation.
 
