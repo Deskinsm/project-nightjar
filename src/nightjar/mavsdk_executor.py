@@ -174,6 +174,7 @@ class MavsdkExecutor:
                 "system_address": self.system_address,
                 "simulation_only": True,
                 "installation_id": payload.installation_id,
+                "installation_purpose": reservation.binding[0].purpose,
                 "key_id": payload.key_id,
                 "mission_sha256": payload.mission_sha256,
                 "policy_sha256": payload.policy_sha256,

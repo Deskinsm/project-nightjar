@@ -120,6 +120,8 @@ def _active(
 ) -> bytes:
     control = registry._load()
     pin = control.current
+    if pin.purpose != payload.executor:
+        raise ApprovalError("Installation purpose does not match executor")
     if (
         not control.enabled
         or (session is not None and (pin, control.enable_id) != session)

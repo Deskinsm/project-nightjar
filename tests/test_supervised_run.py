@@ -61,7 +61,7 @@ def ctx(tmp_path, monkeypatch, ledger):
     registry = OfflineRegistry(admin, state / "registry.db")
     key = Ed25519PrivateKey.generate()
     pub = key.public_key()
-    pin = registry.provision(pub, confirmed=fingerprint(pub), operator="test")
+    pin = registry.provision(pub, purpose="dry-run", confirmed=fingerprint(pub), operator="test")
     host = runtime.DryRunHost(registry)
     mission = cli.load_mission(MISSION)
     ctx = SimpleNamespace(
@@ -144,6 +144,7 @@ def test_cli_signature_and_replay(ctx, capsys):
     assert not ctx.ledger.exists()
     record = json.loads(ctx.log.read_text().splitlines()[0])
     assert record["event"] == "mission_started"
+    assert record["details"]["installation_purpose"] == ctx.pin.purpose
     assert record["details"]["key_id"] == ctx.pin.key_id
     assert record["details"]["installation_id"] == str(ctx.pin.installation_id)
     assert run_cli(ctx) == 4

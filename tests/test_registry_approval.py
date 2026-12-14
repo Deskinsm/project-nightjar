@@ -67,7 +67,7 @@ def test_archive_checks_signature_and_id():
 
 
 @pytest.fixture
-def setup(tmp_path, monkeypatch):
+def setup(tmp_path, monkeypatch, request):
     if os.name != "posix":
         pytest.skip("POSIX administrator controls required")
     admin, state = tmp_path / "admin", tmp_path / "state"
@@ -75,7 +75,12 @@ def setup(tmp_path, monkeypatch):
         directory.mkdir(mode=0o700)
     reg = OfflineRegistry(admin, state / "registry.db")
     key = Ed25519PrivateKey.generate()
-    pin = reg.provision(key.public_key(), confirmed=fingerprint(key.public_key()), operator="admin")
+    pin = reg.provision(
+        key.public_key(),
+        purpose=getattr(request, "param", "mavsdk-sim"),
+        confirmed=fingerprint(key.public_key()),
+        operator="admin",
+    )
     reg.enable(pin)
     monkeypatch.setattr(v2, "time", lambda: NOW)
     return reg, key, pin, mission()
@@ -205,6 +210,7 @@ def test_lifetime_after_lock(setup, monkeypatch, left):
     assert len(rows(reg)) == int(left > 100)
 
 
+@pytest.mark.parametrize("setup", ["dry-run"], indirect=True)
 def test_expired_after_nonce_rollback(setup, monkeypatch):
     reg, key, pin, m = setup
     data = signed(key, pin.installation_id, m, executor="dry-run")
@@ -274,6 +280,7 @@ def test_revoke_race(setup, monkeypatch, revoke_first):
         assert change.result().key_id is None
 
 
+@pytest.mark.parametrize("setup", ["dry-run"], indirect=True)
 def test_lock_wait_crosses_expiry(setup, monkeypatch):
     reg, key, pin, m = setup
     data = signed(key, pin.installation_id, m, executor="dry-run")
@@ -349,3 +356,22 @@ def test_mavsdk_is_archive_only_even_with_the_same_key_and_installation(setup):
     assert not rows(reg)
     assert reserve(reg, sim, m).executor == "mavsdk-sim"
     assert len(rows(reg)) == 1
+
+
+@pytest.mark.parametrize("setup", ["dry-run", "mavsdk-sim"], indirect=True)
+def test_cross_purpose_valid_signature_never_spends(setup):
+    reg, key, pin, m = setup
+    wrong = "dry-run" if pin.purpose == "mavsdk-sim" else "mavsdk-sim"
+    data = signed(key, pin.installation_id, m, executor=wrong)
+    v2.inspect_signature(data, key.public_key())
+    with pytest.raises(ApprovalError, match="purpose"):
+        reserve(reg, data, m, wrong)
+    assert not rows(reg)
+    correct = signed(
+        key,
+        pin.installation_id,
+        m,
+        executor=pin.purpose,
+        nonce=json.loads(data)["payload"]["nonce"],
+    )
+    assert reserve(reg, correct, m, pin.purpose).executor == pin.purpose

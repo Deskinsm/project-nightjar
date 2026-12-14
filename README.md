@@ -129,6 +129,9 @@ simulation. Caller-selected keys and nonce databases are no longer accepted.
 An unavailable host returns 4. An uncertain response returns 5. Check host
 evidence before retrying.
 
+Registries now require an immutable [installation purpose](docs/key-custody.md#installation-purpose).
+Archive pre-purpose installations offline and provision fresh state before upgrading.
+
 ### In-process simulation
 
 Follow the [simulation host guide](docs/key-custody.md#supervised-in-process-simulation)
