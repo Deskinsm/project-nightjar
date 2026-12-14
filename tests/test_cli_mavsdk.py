@@ -43,7 +43,7 @@ def c(tmp_path, ledger, monkeypatch):
     registry = OfflineRegistry(admin, state / "registry.db")
     key = Ed25519PrivateKey.generate()
     pub = key.public_key()
-    pin = registry.provision(pub, confirmed=fingerprint(pub), operator="test")
+    pin = registry.provision(pub, purpose="mavsdk-sim", confirmed=fingerprint(pub), operator="test")
     path = tmp_path / "mission.json"
     proposal = json.loads(Path("missions/mavsdk_simulation_mission.json").read_bytes())
     del proposal["actions"][1]
@@ -132,6 +132,7 @@ def test_completed_and_replay(c):
         verify_audit(stream)
     records = list(map(json.loads, c.log.read_text().splitlines()))
     assert records[0]["details"]["simulation_only"]
+    assert records[0]["details"]["installation_purpose"] == c.pin.purpose
     assert records[0]["details"]["key_id"] == c.pin.key_id
     assert records[-1]["event"] == "mission_completed"
 
@@ -331,11 +332,11 @@ def test_flag_cannot_select_a_different_executor(c, executor, flag, monkeypatch)
     assert count(c) == 0 and not c.log.exists()
 
 
-def test_host_change_requires_new_session(c):
+def test_wrong_host_cannot_enable_even_after_fresh_session(c):
     other = supervised_run.DryRunHost(c.registry)
     saved = other.publish_stop(other.stop())
     c.registry.enable(c.pin)
-    assert other.enable(saved, c.pin)
+    assert not other.enable(saved, c.pin)
     assert run(c) == 4 and reason(c) == "admission_closed"
     assert not count(c)
     reopen(c)

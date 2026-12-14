@@ -334,6 +334,22 @@ adapter. Phase 4B cuts over dry runs first and disables ordinary MAVSDK dispatch
 - [SQLite synchronous settings and WAL durability](https://www.sqlite.org/pragma.html#pragma_synchronous)
 
 
+## Installation purpose
+
+Choose `dry-run` or `mavsdk-sim` explicitly at provisioning. Every key event
+includes the original purpose in its history hash. Retain the complete
+administrator pin independently. Verify purpose before enabling a host.
+The signed executor must match the installation at reservation and every
+subsequent handoff. Rotation, revocation and reconciliation keep the same
+purpose. The v2 signed bytes and existing audit format are unchanged.
+
+**Upgrade from an unbound registry.** Stop the old host and publish the
+stop using its original software before upgrading. Retain its controls,
+database, approvals, checkpoints and logs as offline evidence. Missing
+purpose fails closed. Use fresh directories, an independent key and a new
+installation UUID, then review and sign again. Never relabel existing rows,
+reuse the old installation or migrate a pending revocation into a new host.
+
 ## Offline administrator API
 
 Phase 1 provides `nightjar.key_registry.OfflineRegistry` for fresh, disposable
@@ -354,7 +370,7 @@ caller supplies the paths, keys, confirmation strings and operator reference.
 from nightjar.key_registry import OfflineRegistry
 
 registry = OfflineRegistry(admin_dir, state_dir / "registry.sqlite3")
-first = registry.provision(key_a, confirmed=confirmed_a, operator=operator)
+first = registry.provision(key_a, purpose="dry-run", confirmed=confirmed_a, operator=operator)
 registry.enable(first)
 second = registry.rotate(first, key_b, confirmed=confirmed_b, operator=operator)
 registry.enable(second)
@@ -372,7 +388,7 @@ decision or cache the result.
 The append-only event table represents both history and key state. The last
 event selects one active key or none. Enrolled fingerprints remain unique.
 The administrator pin commits to the entire ordered event history as well as
-the installation UUID, generation and selected key. It does not cover nonce
+the installation UUID, immutable purpose, generation and selected key. It does not cover nonce
 rows. This phase creates a fresh nonce table and performs no legacy migration.
 
 If a change raises, keep the launcher disabled. Inspect `pending()` and compare
@@ -713,12 +729,12 @@ when adding a future external adapter. Use a distinct signed identity and
 separate installation for any future transport. The model has a synthetic
 home and issues no external commands.
 
-**One active host session per installation.** The startup stop and enable
-cycle replaces the registry session. Starting a simulation host this way
-invalidates an existing dry-run session on that installation and vice versa.
-Use separate registries and control directories to run the two concurrently.
-To switch on one installation, drain the old host, close its listener and
-complete a fresh stop, publish and explicit enable cycle.
+**One purpose and one active host session per installation.** Provision
+the model with `purpose="mavsdk-sim"` in place of the dry-run example.
+A host for another purpose cannot enable. A stop or fresh registry enable
+still invalidates an existing session. Use separate registries, control
+directories and keys for the two hosts. A registry cannot detect reuse of
+its key in a different installation.
 
 The v1 `verify_and_consume_approval` and `SQLiteNonceStore` helpers remain
 for compatibility tests only. They do not authorize dispatch.

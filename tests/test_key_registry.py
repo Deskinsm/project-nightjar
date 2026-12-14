@@ -34,7 +34,7 @@ def empty(tmp_path):
 @pytest.fixture
 def registry(empty):
     key = public()
-    pin = empty.provision(key, confirmed=fingerprint(key), operator="admin")
+    pin = empty.provision(key, purpose="dry-run", confirmed=fingerprint(key), operator="admin")
     assert pin.generation == 1
     with pytest.raises(RegistryError):
         empty.inspect(require_enabled=True)
@@ -50,11 +50,11 @@ def test_enrollment_requires_confirmed_public_key(empty):
         fingerprint(X25519PrivateKey.generate().public_key())
     for value in ("", "ABC", "0" * 64, fingerprint(public())):
         with pytest.raises(RegistryError):
-            empty.provision(key, confirmed=value, operator="admin")
+            empty.provision(key, purpose="dry-run", confirmed=value, operator="admin")
     assert not empty.database.exists()
     empty.database.touch()
     with pytest.raises(FileExistsError):
-        empty.provision(key, confirmed=fingerprint(key), operator="admin")
+        empty.provision(key, purpose="dry-run", confirmed=fingerprint(key), operator="admin")
     assert empty.database.stat().st_size == 0
 
 
@@ -79,6 +79,7 @@ def test_rotation_revocation_and_recovery(registry):
     fourth = rotate(reg, third, public())
     reg.enable(fourth)
     assert reg.inspect(require_enabled=True) == fourth
+    assert {pin.purpose for pin in (first, second, third, fourth)} == {"dry-run"}
     assert fourth.installation_id == first.installation_id
     with closing(sqlite3.connect(reg.database)) as db:
         assert db.execute("SELECT operation FROM key_changes ORDER BY generation").fetchall() == [
@@ -110,6 +111,7 @@ def test_interrupted_change_only_rolls_forward(registry, monkeypatch, after_comm
             rotate(reg, first, new)
     reg = OfflineRegistry(reg.control.parent, reg.database)
     target = reg.pending()
+    assert target.purpose == first.purpose
     assert target.key_id == fingerprint(new)
     with closing(sqlite3.connect(reg.database)) as db:
         assert keys._read(db) == (target if after_commit else first)
@@ -237,11 +239,11 @@ def test_unsafe_directory_and_symlink(empty):
     admin = empty.control.parent
     admin.chmod(0o755)
     with pytest.raises(RegistryError, match="Unsafe"):
-        empty.provision(key, confirmed=fingerprint(key), operator="admin")
+        empty.provision(key, purpose="dry-run", confirmed=fingerprint(key), operator="admin")
     admin.chmod(0o700)
     (admin / "admin.lock").symlink_to(empty.database)
     with pytest.raises(RegistryError, match="Unsafe"):
-        empty.provision(key, confirmed=fingerprint(key), operator="admin")
+        empty.provision(key, purpose="dry-run", confirmed=fingerprint(key), operator="admin")
     assert not empty.database.exists()
 
 
@@ -305,10 +307,10 @@ def test_invalid_point_refused_at_enrollment_and_history_read(empty):
     key = keys.Ed25519PublicKey.from_public_bytes(raw)
     digest = hashlib.sha256(raw).hexdigest()
     with pytest.raises(RegistryError, match="Ed25519"):
-        empty.provision(key, confirmed=digest, operator="admin")
+        empty.provision(key, purpose="dry-run", confirmed=digest, operator="admin")
     assert not empty.database.exists()
     first = public()
-    old = empty.provision(first, confirmed=fingerprint(first), operator="admin")
+    old = empty.provision(first, purpose="dry-run", confirmed=fingerprint(first), operator="admin")
     with pytest.raises(RegistryError, match="Ed25519"):
         empty.rotate(old, key, confirmed=digest, operator="admin")
     with closing(sqlite3.connect(empty.database)) as db:
@@ -370,3 +372,35 @@ def test_unavailable_state_path_cannot_block_revocation(registry):
         reopened.revoke(old, operator="incident")
     assert reopened.pending().key_id is None
     assert not reopened._load().enabled
+
+
+@pytest.mark.parametrize("purpose", [None, "", "mavsdk", "production", "MAVSDK-SIM"])
+def test_unknown_purpose_creates_nothing(empty, purpose):
+    key = public()
+    with pytest.raises(RegistryError):
+        empty.provision(key, purpose=purpose, confirmed=fingerprint(key), operator="admin")
+    assert not empty.control.exists() and not empty.database.exists()
+
+
+def test_control_without_purpose_cannot_be_enabled(registry):
+    reg, _, pin = registry
+    reg.control.write_bytes(reg.control.read_bytes().replace(b'"purpose":"dry-run",', b""))
+    with pytest.raises(RegistryError):
+        reg.enable(pin)
+    with pytest.raises(RegistryError):
+        reg.inspect()
+
+
+@pytest.mark.parametrize("target", ["first", "last", "all"])
+def test_purpose_tampering_fails_closed(registry, target):
+    reg, _, first = registry
+    second = rotate(reg, first, public())
+    with closing(sqlite3.connect(reg.database, isolation_level=None)) as db:
+        db.execute(
+            "UPDATE key_changes SET purpose='mavsdk-sim' WHERE generation=? OR ?='all'",
+            (1 if target == "first" else 2, target),
+        )
+    with pytest.raises(RegistryError):
+        reg.enable(second)
+    with pytest.raises(RegistryError):
+        reg.inspect()

@@ -65,6 +65,11 @@ class AdmissionHost(Supervisor):
         super().__init__(registry)
         self._registry = registry
 
+    def enable(self, saved: StopReport, expected: Pin) -> bool:
+        if expected.purpose != self.executor:
+            return False
+        return super().enable(saved, expected)
+
     def finish_check(self, request_id: bytes, *, passed: bool) -> None:
         raise RuntimeError("Synthetic verdicts are disabled on this host")
 
@@ -183,6 +188,7 @@ class DryRunHost(AdmissionHost):
                 signer={
                     "key_id": payload.key_id,
                     "installation_id": payload.installation_id,
+                    "installation_purpose": payload.executor,
                     "mission_sha256": payload.mission_sha256,
                     "policy_sha256": payload.policy_sha256,
                     "executor": "dry-run",

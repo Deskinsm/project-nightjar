@@ -92,7 +92,9 @@ def test_review_to_one_reservation(review, monkeypatch, capsys):
         d.mkdir(mode=0o700)
     registry = OfflineRegistry(admin, state / "registry.db")
     pub = cli.load_ed25519_public_key(directory / "public.pem")
-    pin = registry.provision(pub, confirmed=fingerprint(pub), operator="admin")
+    pin = registry.provision(
+        pub, purpose="mavsdk-sim", confirmed=fingerprint(pub), operator="admin"
+    )
     registry.enable(pin)
     option("--installation-id", pin.installation_id)
     mission = cli.load_mission(directory / "mission.json")

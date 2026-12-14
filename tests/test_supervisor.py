@@ -20,7 +20,11 @@ from nightjar.supervisor import StopReport, Supervisor
 class Controls:
     def __init__(self):
         self.pin = Pin(
-            installation_id=uuid4(), generation=1, key_id="1" * 64, history_sha256="2" * 64
+            purpose="dry-run",
+            installation_id=uuid4(),
+            generation=1,
+            key_id="1" * 64,
+            history_sha256="2" * 64,
         )
         self.enabled = True
         self.enable_id = uuid4()
@@ -253,7 +257,9 @@ def live(tmp_path):
         folder.mkdir(mode=0o700)
     registry = OfflineRegistry(admin, state / "state.db")
     public = Ed25519PrivateKey.generate().public_key()
-    pin = registry.provision(public, confirmed=fingerprint(public), operator="test")
+    pin = registry.provision(
+        public, purpose="dry-run", confirmed=fingerprint(public), operator="test"
+    )
     host = Supervisor(registry)
     initial = host.publish_stop(host.stop())
     registry.enable(pin)

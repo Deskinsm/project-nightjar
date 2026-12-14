@@ -151,7 +151,7 @@ def build_executor(
         directory.mkdir(mode=0o700)
     registry = OfflineRegistry(admin, state / "registry.db")
     pub = private_key.public_key()
-    pin = registry.provision(pub, confirmed=fingerprint(pub), operator="test")
+    pin = registry.provision(pub, purpose="mavsdk-sim", confirmed=fingerprint(pub), operator="test")
     host = SimulationHost(registry)
     saved = host.publish_stop(host.stop())
     registry.enable(pin)

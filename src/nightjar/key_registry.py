@@ -14,6 +14,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 from uuid import UUID, uuid4
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -35,7 +36,11 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
 
+Purpose = Literal["dry-run", "mavsdk-sim"]
+
+
 class Pin(_Model):
+    purpose: Purpose
     installation_id: UUID
     generation: int = Field(ge=1)
     key_id: str | None = Field(pattern=_HEX)
@@ -179,15 +184,25 @@ _HISTORY = """CREATE TABLE key_changes (
     new_id TEXT UNIQUE,
     public_key BLOB,
     operator TEXT NOT NULL,
+    purpose TEXT NOT NULL CHECK(purpose IN ('dry-run', 'mavsdk-sim')),
     changed_utc TEXT NOT NULL
 )"""
 
 
 def _event(
-    previous: Pin | None, raw: bytes | None, operator: str, *, timestamp: str | None = None
+    previous: Pin | None,
+    raw: bytes | None,
+    operator: str,
+    *,
+    purpose: Purpose | None = None,
+    timestamp: str | None = None,
 ) -> tuple:
     if not operator.strip() or len(operator) > 128 or not operator.isprintable():
         raise RegistryError("Invalid operator reference")
+    if previous:
+        purpose = previous.purpose
+    if purpose not in ("dry-run", "mavsdk-sim"):
+        raise RegistryError("Invalid installation purpose")
     old = previous.key_id if previous else None
     new = _validated_id(raw) if raw is not None else None
     operation = "revoke" if raw is None else ("rotate" if old else "enroll")
@@ -199,12 +214,18 @@ def _event(
         new,
         raw,
         operator,
+        purpose,
         timestamp or datetime.now(timezone.utc).isoformat(),
     )
 
 
 def _advance(previous: Pin | None, row: tuple) -> Pin:
+    if len(row) != 9:
+        raise RegistryError("Missing installation purpose. Provision a new registry.")
     generation, installation, _, _, key_id, raw, *rest = row
+    purpose = row[7]
+    if previous and (purpose != previous.purpose or installation != str(previous.installation_id)):
+        raise RegistryError("Installation identity or purpose changed")
     if (raw is None) != (key_id is None) or (raw is not None and _validated_id(raw) != key_id):
         raise RegistryError("Stored public key mismatch")
     digest = hashlib.sha256()
@@ -213,6 +234,7 @@ def _advance(previous: Pin | None, row: tuple) -> Pin:
     digest.update(canonical_json_bytes([*row[:5], raw.hex() if raw is not None else None, *rest]))
     return Pin(
         installation_id=UUID(installation),
+        purpose=purpose,
         generation=generation,
         key_id=key_id,
         history_sha256=digest.hexdigest(),
@@ -229,7 +251,7 @@ def _read(db: sqlite3.Connection) -> Pin:
 
 
 def _insert(db: sqlite3.Connection, row: tuple, intended: Pin) -> None:
-    db.execute("INSERT INTO key_changes VALUES(?,?,?,?,?,?,?,?)", row)
+    db.execute("INSERT INTO key_changes VALUES(?,?,?,?,?,?,?,?,?)", row)
     if _read(db) != intended:
         raise RegistryError("Unexpected transition")
 
@@ -278,7 +300,10 @@ class OfflineRegistry:
             data = f.read(4097)
         if len(data) > 4096:
             raise RegistryError("Oversized control file")
-        control = _Control.model_validate_json(data)
+        try:
+            control = _Control.model_validate_json(data)
+        except ValueError as exc:
+            raise RegistryError("Invalid or pre-purpose control file") from exc
         if control.enabled and (control.pending or not control.current.key_id):
             raise RegistryError("Inconsistent control state")
         if control.encoded() != data or control.database != str(self.database):
@@ -290,8 +315,10 @@ class OfflineRegistry:
             if _read(db) != expected:
                 raise RegistryError("Independent pin mismatch")
 
-    def provision(self, key: Ed25519PublicKey, *, confirmed: str, operator: str) -> Pin:
-        row = _event(None, _confirm(key, confirmed), operator)
+    def provision(
+        self, key: Ed25519PublicKey, *, purpose: Purpose, confirmed: str, operator: str
+    ) -> Pin:
+        row = _event(None, _confirm(key, confirmed), operator, purpose=purpose)
         pin = _advance(None, row)
         with self._locked():
             if self.control.exists() or self.control.is_symlink():
