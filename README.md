@@ -169,6 +169,13 @@ A matching checkpoint protects the prefix through the reported line and allows
 later appends. Without it, a truncated or completely rewritten chain can pass.
 See [the chain format and limits](docs/project-record.md#audit-chain-verification).
 
+## Reproducible model evidence
+
+The [1.5 release checklist](docs/release-1.5.md) covers six synthetic
+scenarios, their expected outcomes and how to collect a review bundle.
+The [architecture](docs/architecture.md) explains which checks occur
+before and after reservation.
+
 ## PX4 acceptance status
 
 The legacy harness and failure adapter now exit 4 before dispatch. Historical

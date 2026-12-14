@@ -406,13 +406,14 @@ nonce. Inspect the host evidence and request a fresh review before retrying.
 
 ## Development Roadmap
 
-Near-term work:
+The [1.5 release checklist](release-1.5.md) tracks current release gates.
+
+Additional research backlog:
 
 1. Separate structural schema limits from operational policy limits.
 2. Introduce an audit-sink abstraction.
 3. Automate external anchoring of audit checkpoints.
-4. Review the [signing-key custody and rotation proposal](key-custody.md).
-5. Add hardware-in-the-loop testing.
+4. Revisit hardware-in-the-loop research outside the 1.5 scope.
 
 Completed in this and prior milestones:
 
@@ -464,12 +465,12 @@ Remaining:
 - [x] Merge the security-foundation branch
 - [x] Tag and publish the first public release (`v0.1.1`)
 
-## Current Public Release
+## First public release
 
 `v0.1.1: Secure Simulation Foundation`
 
 The first public release established the simulator-first security foundation with deterministic policy enforcement, signed approvals, executor binding, expiration checks, and atomic replay protection.
 
-Development on `main` has advanced beyond that release and now also includes aggregate mission budgets and the restricted MAVSDK/PX4 executor.
+The later `v1.0.0-sim` evidence is historical. The supervised local model uses synthetic telemetry. External dispatch is disabled.
 
 The project still does not claim production readiness, hardware-in-the-loop validation, physical-flight validation, or protection against a fully compromised executor host.

@@ -1,60 +1,50 @@
 # Architecture
 
+Nightjar is a single-host, software-only research project. The planner is untrusted.
+It can propose a mission but cannot sign or execute it. Deterministic policy
+checks run independently of the planner. The CLI submits bounded mission and
+approval bytes to a trusted POSIX host, which checks policy again.
+
 ## Trust boundaries
 
-```text
-User instruction
-      |
-      v
-LLM planner [UNTRUSTED]
-      |
-      v
-Mission schema validation [DETERMINISTIC]
-      |
-      v
-Policy engine [DETERMINISTIC]
-      |
-      v
-Human approval [REQUIRED]
-      |
-      v
-Executor adapter
-      |
-      v
-PX4 / ArduPilot
+```mermaid
+flowchart TD
+    P[Untrusted planner] -->|Proposal| V[Schema and deterministic policy]
+    V --> R[Human review and v2 signature]
+    R --> H[Host parses and rechecks policy]
+    H --> K[Check registry purpose, key and signature]
+    K --> N[Reserve nonce in SQLite]
+    N --> G[Supervisor checks session and reservation]
+    S[Administrator stop] --> G
+    G --> D[Dry-run evidence]
+    G --> M[In-process model]
+    M --> A[Lifecycle log]
+    M --> C[Independent recovery on failure]
+    C --> A
+    H --> L[Rejection ledger on refusal]
 ```
 
-The planner can suggest only actions represented in the approved mission schema.
-Unknown fields are rejected.
+## Authority
 
-## Components
+A trusted administrator provisions a single purpose, retains an independent
+pin and explicitly enables a fresh session. The host owns policy, enrollment
+and replay state. A signed proposal binds the installation, key, executor,
+mission and policy hashes, home and frame, time window and nonce. A signature
+alone cannot open a stopped session. Keep the trusted account isolated.
 
-### Planner
+The approved vocabulary includes takeoff, hold, goto, return home and land.
+The local model supports only takeoff, hold and land. Capability checks
+precede reservation. Each purpose has a separate socket and registry.
 
-Transforms natural language into a mission object. The initial repository includes
-only a parser boundary. An LLM provider can be added later.
+## Ordering and recovery
 
-### Mission model
+Reservation spends an approval once. Before each controlled model transition,
+the host checks the exact reservation, purpose, enabled session and deadlines.
+The stop gate protects only the in-memory update. Acknowledgements and recovery
+happen outside it. A stop cannot recall a completed transition. Recovery does
+not require an enabled key or an available registry.
 
-Defines the complete command vocabulary. The initial vocabulary is:
-
-- `takeoff`
-- `hold`
-- `goto`
-- `return_home`
-- `land`
-
-### Policy engine
-
-Evaluates mission actions against fixed limits and legal state transitions.
-
-### Executor
-
-`DryRunExecutor` emits audit records and does not connect to any aircraft.
-A future `MavsdkExecutor` will implement the same interface.
-
-## Design rule
-
-No component may bypass policy evaluation. The executor accepts a validated
-`Mission`, but the application must also require a successful `PolicyDecision`
-and explicit human approval.
+A lifecycle log is mandatory at start. A refusal remains final if its
+best-effort ledger write fails. Retain chain checkpoints separately. Read
+the [operator guide](key-custody.md), [threat model](threat-model.md) and
+[acceptance limits](release-1.5.md) before interpreting the evidence.
