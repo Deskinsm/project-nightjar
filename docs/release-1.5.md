@@ -233,12 +233,27 @@ python -B -m scripts.verify_evidence report-only review-copy --commit "$CANDIDAT
 | Mode | Required contents and checks |
 | --- | --- |
 | `direct` or `socket` | Exact six-case model layout and transport, 19 file digests, fixture identity, Ed25519 signatures, mission and policy bindings, replay equality, nonce uniqueness outside replay, seven audit chains, final heads, counts and event details. |
-| `migration` | Original rehearsal directory with report and private archive. Checks both pins, stop and host observations, exact archive inventory, all three hashes and archived control. The database is hashed and its header checked without opening SQLite. Keep this review local. |
+| `migration` | Original rehearsal directory with report and private archive. Checks archive inventory and hashes, stop and host observations, and the archived control. Recomputes the old pin from the single enrollment in the legacy database. The new pin is a reported observation. Keep this review local. |
 | `report-only` | Separate directory containing only `report.json`. Checks the report against its digest and expected fields. Does **not** verify any private files or independently establish the old stop. |
 
-Exit 0 means consistent within the selected scope. Exit 1 means evidence
-was rejected. Invalid arguments exit 2. Treat any error or missing evidence
-as an open gate. Use a static copy under trusted parent directories. The
+Only a consistent full bundle exits 0. Rejected evidence exits 1 and
+invalid arguments exit 2. **Exit 3 means a consistent report without archive
+verification.** Never count it as a full pass. Require the intended mode
+and exit 0 for each full check. Missing evidence leaves the gate open.
+
+Migration verification requires a trusted temporary directory and SQLite
+with `trusted_schema` support. It copies the already hashed bytes there,
+opens the copy read-only and immutable, and checks the fixture schema,
+empty reservation table, enrollment key and history digest. It never
+opens the database path recorded in the control file. The temporary copy
+is removed on normal exit. A coordinated rewrite of all artifacts still
+requires a trustworthy external digest to detect.
+
+Audit times must be non-decreasing within each file. Equal timestamps are
+allowed. Clock rollback requires investigation. This check cannot establish
+ordering across files or independent clock accuracy.
+
+Use a static copy under trusted parent directories. The
 reader rejects extra entries, links, special files and duplicate JSON keys.
 Limits are 64 KiB per input, 4 KiB for the archived control and 4 MiB for
 the database. The reader accepts directories only and never extracts ZIPs.

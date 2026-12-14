@@ -2,6 +2,8 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -184,7 +186,7 @@ def test_migration_modes(tools, tmp_path, capsys):
     public = tmp_path / "public"
     public.mkdir()
     shutil.copy(root / "report.json", public)
-    assert run(tools, public, "report-only") == 0
+    assert run(tools, public, "report-only") == 3
     assert "archive NOT checked" in capsys.readouterr().out
     assert run(tools, public, "migration") == 1
     (root / "private/admin/admin.lock").write_bytes(b"changed")
@@ -219,3 +221,64 @@ def test_migration_contradictions(tools, tmp_path, change):
         report["host_enable"]["dry-run"] = True
     (root / "report.json").write_text(json.dumps(report))
     assert run(tools, root, "migration") == 1
+
+
+@pytest.mark.parametrize(
+    "change", ["history", "installation", "key", "row", "extra", "view", "bad-db"]
+)
+def test_migration_requires_archived_enrollment(tools, tmp_path, change):
+    root = tmp_path / "rehearsal"
+    report = tools[2].collect(root)
+    db = root / "private/state/registry.db"
+    control = root / "private/admin/control.json"
+    if change in ("history", "installation", "key"):
+        field = {"history": "history_sha256", "installation": "installation_id", "key": "key_id"}[
+            change
+        ]
+        pin = report["old_pin"]
+        pin[field] = (
+            "00000000-0000-4000-8000-000000000001" if change == "installation" else "0" * 64
+        )
+        data = json.loads(control.read_bytes())
+        data["current"] = pin
+        control.write_text(json.dumps(data))
+    elif change == "bad-db":
+        db.write_bytes(db.read_bytes()[:128])
+    else:
+        with closing(sqlite3.connect(db)) as conn:
+            if change == "row":
+                conn.execute("UPDATE key_changes SET operator='another'")
+            elif change == "extra":
+                conn.execute(
+                    "INSERT INTO key_changes SELECT 2, installation, 'revoke', new_id, "
+                    "NULL, NULL, operator, changed_utc FROM key_changes"
+                )
+            else:
+                conn.execute("ALTER TABLE key_changes RENAME TO saved")
+                conn.execute("CREATE VIEW key_changes AS SELECT * FROM saved")
+            conn.commit()
+    report["archive_sha256"]["admin/control.json"] = sha(control)
+    report["archive_sha256"]["state/registry.db"] = sha(db)
+    (root / "report.json").write_text(json.dumps(report))
+    assert run(tools, root, "migration") == 1
+
+
+@pytest.mark.parametrize("backward", [True, False])
+def test_log_time_order_after_rechaining(tools, model, backward):
+    index = model / "manifest.json"
+    report = json.loads(index.read_bytes())
+    case = report["scenarios"][0]
+    name = next(iter(case["logs"]))
+    file = model / "success" / name
+    lines = file.read_bytes().splitlines(keepends=True)
+    record = json.loads(lines[-1])
+    body = {k: record[k] for k in ("event", "details", "mission_id")}
+    body["timestamp_utc"] = (
+        "2000-01-01T00:00:00+00:00" if backward else json.loads(lines[-2])["timestamp_utc"]
+    )
+    lines[-1] = encode_record(body, record["previous_sha256"])
+    file.write_bytes(b"".join(lines))
+    case["logs"][name]["head"] = hashlib.sha256(lines[-1]).hexdigest()
+    report["sha256"]["success/" + name] = sha(file)
+    index.write_text(json.dumps(report))
+    assert run(tools, model, "direct") == (1 if backward else 0)

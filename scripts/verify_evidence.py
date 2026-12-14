@@ -8,9 +8,11 @@ import io
 import json
 import os
 import re
+import sqlite3
 import stat
 import sys
-from contextlib import contextmanager
+import tempfile
+from contextlib import closing, contextmanager
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID
@@ -19,6 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from nightjar.approval import verify_signature
 from nightjar.audit_chain import verify_audit
+from nightjar.key_validation import valid_ed25519_point
 from nightjar.models import Mission
 from nightjar.policy import PolicyLimits
 from nightjar.registry_approval import parse_approval, unique_fields
@@ -119,6 +122,88 @@ def pin_fields(pin, *, legacy=False, revoked=False):
     same(pin, expected, "Wrong installation pin")
 
 
+# The f23986a rehearsal creates only these tables and their two implicit indexes.
+LEGACY_TABLES = {
+    "key_changes": (
+        "CREATE TABLE key_changes ( generation INTEGER PRIMARY KEY, installation TEXT NOT NULL, "
+        "operation TEXT NOT NULL, old_id TEXT, new_id TEXT UNIQUE, public_key BLOB, "
+        "operator TEXT NOT NULL, changed_utc TEXT NOT NULL )"
+    ),
+    "consumed_approvals": (
+        "CREATE TABLE consumed_approvals ( nonce TEXT PRIMARY KEY, mission_sha256 TEXT NOT NULL, "
+        "policy_sha256 TEXT NOT NULL, executor TEXT NOT NULL, expires_at_unix INTEGER NOT NULL, "
+        "consumed_at_unix INTEGER NOT NULL, key_id TEXT)"
+    ),
+}
+
+
+def archived_enrollment(raw):
+    """Read only the hashed bytes, never SQLite paths or sidecars from the bundle."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp).resolve() / "legacy.db"
+        path.write_bytes(raw)
+        uri = path.as_uri() + "?mode=ro&immutable=1"
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            db.execute("PRAGMA trusted_schema=OFF")
+            require(
+                db.execute("PRAGMA trusted_schema").fetchone() == (0,),
+                "Unsafe SQLite configuration",
+            )
+            db.execute("PRAGMA query_only=ON")
+            db.execute("PRAGMA cell_size_check=ON")
+            db.execute("PRAGMA temp_store=MEMORY")
+            budget = iter(range(2000))
+            db.set_progress_handler(lambda: int(next(budget, None) is None), 1000)
+            # Require the ordinary tables from the pinned fixture before querying them.
+            schema = db.execute("SELECT type, name, sql FROM sqlite_master LIMIT 5").fetchall()
+            require(len(schema) == 4, "Unexpected legacy schema")
+            tables = {
+                name: " ".join(sql.split()).replace(" ,", ",")
+                for kind, name, sql in schema
+                if kind == "table"
+            }
+            indexes = {name for kind, name, sql in schema if kind == "index" and sql is None}
+            require(
+                tables == LEGACY_TABLES
+                and indexes == {f"sqlite_autoindex_{table}_1" for table in LEGACY_TABLES},
+                "Unexpected legacy schema",
+            )
+            require(db.execute("PRAGMA quick_check(1)").fetchall() == [("ok",)], "Corrupt archive")
+            require(
+                db.execute("SELECT 1 FROM consumed_approvals LIMIT 1").fetchone() is None,
+                "Unexpected legacy reservation",
+            )
+            rows = db.execute("SELECT * FROM key_changes NOT INDEXED LIMIT 2").fetchall()
+            require(len(rows) == 1, "Expected only the initial enrollment")
+            return rows[0]
+
+
+def check_legacy_pin(raw, old):
+    # f23986a hashes the eight fields of its sole enrollment, with the public key in hex.
+    row = archived_enrollment(raw)
+    generation, installation, operation, previous, key_id, public, operator, changed = row
+    require(
+        generation == 1
+        and installation == old["installation_id"]
+        and operation == "enroll"
+        and previous is None
+        and operator == "fixture"
+        and isinstance(public, bytes)
+        and valid_ed25519_point(public)
+        and digest(public) == key_id == old["key_id"],
+        "Archived enrollment mismatch",
+    )
+    utc_time(changed)
+    history = sha256_hex([*row[:5], public.hex(), operator, changed])
+    require(history == old["history_sha256"], "Archived history mismatch")
+
+
+def utc_time(value):
+    timestamp = datetime.fromisoformat(value)
+    require(timestamp.isoformat() == value and value.endswith("+00:00"), "Invalid UTC time")
+    return timestamp
+
+
 def migration(root, report, commit, private):
     old, new = report["old_pin"], report["new_pin"]
     pin_fields(old, legacy=True)
@@ -176,6 +261,7 @@ def migration(root, report, commit, private):
     )
     require(data["enabled"] is False and data["pending"] is None, "Old registry not stopped")
     same(data["current"], old, "Old control pin mismatch")
+    check_legacy_pin(db, old)
 
 
 def lifecycle(mission, pin, recovery):
@@ -231,14 +317,12 @@ def check_log(raw, mission, expected):
     chain = verify_audit(io.BytesIO(raw))
     events = list(expected)
     require(chain.records == len(events), "Wrong audit length")
+    previous = None
     for line, (event, details) in zip(raw.splitlines(), events, strict=True):
         record = decode(line)
-        timestamp = datetime.fromisoformat(record["timestamp_utc"])
-        require(
-            timestamp.isoformat() == record["timestamp_utc"]
-            and record["timestamp_utc"].endswith("+00:00"),
-            "Invalid UTC time",
-        )
+        timestamp = utc_time(record["timestamp_utc"])
+        require(previous is None or timestamp >= previous, "Audit time moved backward")
+        previous = timestamp
         require(record["mission_id"] == str(mission.mission_id), "Audit mission mismatch")
         require(record["event"] == event, "Unexpected audit event")
         same(record["details"], details, "Unexpected audit details")
@@ -391,6 +475,7 @@ def main(argv=None):
         return 1
     except (
         OSError,
+        sqlite3.Error,
         ValueError,
         TypeError,
         KeyError,
@@ -405,7 +490,7 @@ def main(argv=None):
     else:
         print(f"Consistent {args.kind} bundle for {args.commit}")
     print("Synthetic evidence only. No PX4 acceptance or human sign-off.")
-    return 0
+    return 3 if args.kind == "report-only" else 0
 
 
 if __name__ == "__main__":
