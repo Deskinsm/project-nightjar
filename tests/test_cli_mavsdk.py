@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import runpy
+import socket
 import sqlite3
 import sys
 import time
@@ -342,3 +343,85 @@ def test_wrong_host_cannot_enable_even_after_fresh_session(c):
     reopen(c)
     assert run(c) == 0
     assert json.loads(c.log.read_text().splitlines()[0])["details"]["executor"] == "mavsdk-sim"
+
+
+def test_queued_socket_request_cannot_cross_session(c):
+    """Queue the complete request before stop. Only accept it after re-enable."""
+    endpoint = supervised_run._endpoint().with_name("simulation.sock")
+    with (
+        supervised_run.listener(c.host, c.session) as serve,
+        socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client,
+    ):
+        client.settimeout(5)
+        client.connect(str(endpoint))
+        client.sendall(len(c.proposal).to_bytes(4, "big") + c.proposal + c.data)
+        client.shutdown(socket.SHUT_WR)
+        reopen(c)
+        serve()
+        assert client.recv(1) == bytes([4])
+    assert reason(c) == "admission_closed"
+    assert count(c) == c.host.handoffs == 0
+    assert not c.log.exists() and c.model.phase == "ground"
+    # Only an explicit new submission can use this still-unspent approval.
+    assert run(c) == 0 and count(c) == 1 and c.host.handoffs == 2
+
+
+@pytest.mark.parametrize("prior", [0, 1], ids=["before-arm", "before-takeoff"])
+def test_delayed_handoff_cannot_cross_session(c, monkeypatch, prior):
+    """Pause a reserved worker just outside the model gate, without holding any lock."""
+    waiting, resume = Event(), Event()
+    original = c.host._handoff
+
+    def delay(reservation):
+        if c.host.handoffs == prior:
+            waiting.set()
+            assert resume.wait(10)
+        return original(reservation)
+
+    monkeypatch.setattr(c.host, "_handoff", delay)
+    with ThreadPoolExecutor(1) as pool:
+        job = pool.submit(run, c)
+        try:
+            assert waiting.wait(5)
+            assert count(c) == 1
+            assert c.model.phase == ("armed" if prior else "ground")
+            start = time.monotonic()
+            stopped = c.host.stop()
+            assert stopped.closed and time.monotonic() - start < 2
+            c.session = c.host.publish_stop(stopped)
+            c.registry.enable(c.pin)
+            assert c.host.enable(c.session, c.pin)
+        finally:
+            resume.set()
+        assert job.result(timeout=5) == 4
+    assert reason(c) == "admission_closed"
+    assert c.host.handoffs == prior and c.model.phase == "ground"
+    last = json.loads(c.log.read_text().splitlines()[-1])
+    assert last["event"] == "mission_failed"
+    assert last["details"]["recovery_status"] == ("disarm_accepted" if prior else "not_required")
+    assert run(c) == 4 and reason(c) == "approval_replay"
+    assert count(c) == 1 and c.host.handoffs == prior
+
+
+def test_lost_ack_and_failed_recovery_cannot_claim_completion(c, monkeypatch):
+    async def lost_ack():
+        assert c.host.stop().closed
+        raise mav.MavsdkExecutorError("Lost acknowledgement")
+
+    async def failed_recovery():
+        raise TimeoutError("No recovery confirmation")
+
+    monkeypatch.setattr(c.model, "acknowledge_takeoff", lost_ack)
+    monkeypatch.setattr(c.model, "land", failed_recovery)
+    assert run(c) == 5
+    assert c.host.handoffs == 2 and count(c) == 1
+    assert c.model.phase == "air"
+    with c.log.open("rb") as stream:
+        verify_audit(stream)
+    records = list(map(json.loads, c.log.read_text().splitlines()))
+    assert all(record["event"] != "mission_completed" for record in records)
+    assert records[-1]["event"] == "mission_failed"
+    details = records[-1]["details"]
+    assert details["error"] == "Lost acknowledgement"
+    assert details["recovery_status"] == "failed"
+    assert details["recovery_error_type"] == "TimeoutError"

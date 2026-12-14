@@ -76,6 +76,10 @@ and cannot detect every transient change. Discard earlier bundles from
 
 ## Remaining release gates
 
+Use the [external simulator acceptance criteria](simulator-boundary.md)
+to review the external simulation gates. Local regression tests alone
+cannot close either gate.
+
 - [ ] Independent review of provisioning, migration, purpose checks and evidence.
 - [ ] Demonstrate bounded handoff and stop ordering at the external simulator
   boundary, including stale queued work and independent recovery. Keep
