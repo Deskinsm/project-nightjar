@@ -14,6 +14,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from importlib.metadata import version
 from pathlib import Path
 from unittest.mock import patch
 
@@ -36,15 +37,45 @@ CLIENT = """
 import sys
 from pathlib import Path
 from nightjar import supervised_run, cli
+from scripts.model_acceptance import check_imports
+check_imports(Path.cwd())
 endpoint = Path(sys.argv.pop(1))
 supervised_run._endpoint = lambda: endpoint
-raise SystemExit(cli.main())
+code = cli.main()
+check_imports(Path.cwd())
+raise SystemExit(code)
 """
 
 
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
+
+
+def check_imports(root: Path):
+    for name, module in tuple(sys.modules.items()):
+        if name != "nightjar" and not name.startswith("nightjar."):
+            continue
+        expected = root / "src" / Path(*name.split("."))
+        if hasattr(module, "__path__"):
+            expected /= "__init__"
+        origin = getattr(module, "__file__", None)
+        require(
+            origin and Path(origin).resolve() == expected.with_suffix(".py"),
+            f"{name} loaded outside this checkout. Install this checkout in editable mode.",
+        )
+
+
+def clean_revision(root: Path):
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+    require(Path(git("rev-parse", "--show-toplevel")).resolve() == root, "Wrong Git root")
+    revision = git("rev-parse", "--verify", "HEAD")
+    paths = ("src", "scripts", "missions", "pyproject.toml")
+    changes = git("status", "--porcelain", "--untracked-files=all", "--", *paths)
+    require(not changes, "Evidence requires clean source files")
+    return revision
 
 
 def issue(key, pin, mission, executor):
@@ -125,26 +156,17 @@ def collect(output: Path, transport: str):
         os.name == "posix" and transport in ("direct", "socket"),
         "Expected POSIX and explicit transport",
     )
+    check_imports(ROOT)
+    commit = clean_revision(ROOT)
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     report = {
         "scope": "in-process model only",
         "transport": transport,
         "commit": commit,
-        "source_changed": bool(
-            subprocess.check_output(
-                [
-                    "git",
-                    "status",
-                    "--porcelain",
-                    "--",
-                    "src",
-                    "scripts/model_acceptance.py",
-                    "missions",
-                ],
-                cwd=ROOT,
-            )
-        ),
+        "source_changed": False,
+        "dependencies": {
+            name: version(name) for name in ("cryptography", "PyNaCl", "pydantic", "pydantic-core")
+        },
         "python": platform.python_version(),
         "scenarios": [],
     }
@@ -311,6 +333,8 @@ def collect(output: Path, transport: str):
         for f in sorted(output.glob("*/*"))
         if f.is_file()
     }
+    check_imports(ROOT)
+    require(clean_revision(ROOT) == commit, "Git revision changed during collection")
     (output / "manifest.json").write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )

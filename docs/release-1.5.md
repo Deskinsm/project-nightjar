@@ -61,8 +61,18 @@ The bundle includes signed synthetic envelopes, public verification material,
 chain heads and file digests. Never substitute real keys. Keep a trusted
 manifest digest separately. A locally editable manifest cannot prove origin
 or exclude wholesale replacement. One stop measurement cannot establish
-worst-case latency. The manifest records the Git revision and flags local
-source changes. Reproduce the run on the exact reviewed release commit.
+worst-case latency. The manifest records the Git revision, Python version and
+versions of cryptography, PyNaCl, Pydantic and pydantic-core.
+
+Use a fresh interpreter with an editable install from this checkout. The
+runner and socket clients check loaded Nightjar module paths before and
+after use. The runner requires a clean Git status for `src/`, `scripts/`,
+`missions/` and `pyproject.toml` at both ends of collection, including
+staged changes and non-ignored untracked files. A different final HEAD
+also blocks the manifest. Keep the checkout and environment isolated and
+unchanged throughout. These checks assume trusted Git and Python environments
+and cannot detect every transient change. Discard earlier bundles from
+`490eea4` and regenerate on the exact reviewed release commit.
 
 ## Remaining release gates
 

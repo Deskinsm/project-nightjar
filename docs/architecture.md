@@ -1,12 +1,15 @@
 # Architecture
 
-Nightjar is a single-host, software-only research project. The planner parses
-proposals. It holds no signing authority. The CLI submits bounded mission and
-approval bytes to a trusted POSIX host.
+Nightjar is a single-host, software-only research project. The planner is untrusted.
+It can propose a mission but cannot sign or execute it. Deterministic policy
+checks run independently of the planner. The CLI submits bounded mission and
+approval bytes to a trusted POSIX host, which checks policy again.
+
+## Trust boundaries
 
 ```mermaid
 flowchart TD
-    P[Untrusted proposal] --> V[Schema and policy]
+    P[Untrusted planner] -->|Proposal| V[Schema and deterministic policy]
     V --> R[Human review and v2 signature]
     R --> H[Host parses and rechecks policy]
     H --> K[Check registry purpose, key and signature]
