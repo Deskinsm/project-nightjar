@@ -9,7 +9,7 @@ import sqlite3
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -269,16 +269,16 @@ def test_stalled_setup_deadline_is_not_reset(c, monkeypatch):
     assert json.loads(c.log.read_text().splitlines()[-1])["event"] == "mission_failed"
 
 
-def test_stop_with_registry_check_blocked(c, monkeypatch):
-    from contextlib import contextmanager
-
+@pytest.mark.parametrize("prior", [0, 1], ids=["before-arm", "before-takeoff"])
+def test_stop_with_registry_check_blocked(c, monkeypatch, prior):
+    """Local stop wins even while the registry lock prevents durable publication."""
     entered, release = Event(), Event()
     original = supervised_run.confirmed_reservation
 
     @contextmanager
     def stalled(*args):
         with original(*args) as binding:
-            if c.host.handoffs == 1:
+            if c.host.handoffs == prior:
                 entered.set()
                 assert release.wait(5)
             yield binding
@@ -293,7 +293,8 @@ def test_stop_with_registry_check_blocked(c, monkeypatch):
         finally:
             release.set()
         assert future.result(timeout=4) == 4
-    assert c.host.handoffs == 1 and c.model.phase == "ground"
+    assert reason(c) == "admission_closed" and count(c) == 1
+    assert c.host.handoffs == prior and c.model.phase == "ground"
 
 
 def test_home_changed_after_first_transition(c, monkeypatch):
@@ -367,18 +368,32 @@ def test_queued_socket_request_cannot_cross_session(c):
 
 
 @pytest.mark.parametrize("prior", [0, 1], ids=["before-arm", "before-takeoff"])
-def test_delayed_handoff_cannot_cross_session(c, monkeypatch, prior):
-    """Pause a reserved worker just outside the model gate, without holding any lock."""
+@pytest.mark.parametrize("pause", ["before-check", "stale-confirmation"])
+def test_delayed_handoff_cannot_cross_session(c, monkeypatch, prior, pause):
+    """A delayed worker cannot reuse authority from an earlier session."""
     waiting, resume = Event(), Event()
-    original = c.host._handoff
+    original = supervised_run.confirmed_reservation
 
-    def delay(reservation):
+    def wait_for_new_session():
+        waiting.set()
+        assert resume.wait(10)
+
+    @contextmanager
+    def delay(*args):
         if c.host.handoffs == prior:
-            waiting.set()
-            assert resume.wait(10)
-        return original(reservation)
+            if pause == "stale-confirmation":
+                # Fault injection only. Release the real lock early so the entire
+                # session can change before the gate receives the old binding.
+                with original(*args) as old_binding:
+                    pass
+                wait_for_new_session()
+                yield old_binding
+                return
+            wait_for_new_session()
+        with original(*args) as binding:
+            yield binding
 
-    monkeypatch.setattr(c.host, "_handoff", delay)
+    monkeypatch.setattr(supervised_run, "confirmed_reservation", delay)
     with ThreadPoolExecutor(1) as pool:
         job = pool.submit(run, c)
         try:

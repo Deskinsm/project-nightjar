@@ -11,12 +11,18 @@ Run `python -m pytest -q tests/test_cli_mavsdk.py` on a POSIX checkout
 with Unix sockets. These tests use disposable registries and synthetic
 missions. No simulator service is required.
 
-| Interruption point | Required result |
-| --- | --- |
-| Fully submitted request waiting on the old listener through stop and re-enable | Refusal, no reservation or lifecycle log. A fresh submission can spend the approval once. |
-| Reserved worker paused immediately before either model transition through stop and re-enable | Stop closes while the worker is paused. Resumption adds no transition. The reservation stays spent and replay fails. |
-| Acknowledgement lost after the second transition with registry unavailable | Recovery completes independently and the original run fails. |
-| Acknowledgement lost and recovery also times out | Failure log preserves the original error and failed recovery. No completion or confirmed landing claim. |
+| Interruption point | Required result | Test in [test_cli_mavsdk.py](../tests/test_cli_mavsdk.py) |
+| --- | --- | --- |
+| Complete request queued on the old listener across stop and re-enable | Refusal without reservation or lifecycle log. Fresh submission succeeds once. | `test_queued_socket_request_cannot_cross_session` |
+| Before either reservation check or on delivery of a stale confirmation across stop and re-enable | No further transition. Cleanup returns the model to ground. The reservation stays spent and replay fails. | `test_delayed_handoff_cannot_cross_session` |
+| After confirmation with the registry lock still held at either transition | Local stop closes before the worker resumes. The worker is refused and the model ends on the ground. | `test_stop_with_registry_check_blocked` |
+| Acknowledgement lost after the second transition with registry unavailable | Recovery completes independently and the original run fails. | `test_recovery_independent_of_registry_and_new_session` |
+| Acknowledgement lost and recovery also times out | Failure log preserves both errors. No completion or confirmed landing claim. | `test_lost_ack_and_failed_recovery_cannot_claim_completion` |
+
+The `stale-confirmation` case deliberately releases the registry lock early
+and passes the previously confirmed binding to the gate after re-enable.
+In normal operation the lock spans the decision. Local stop can close
+admission during this interval, but durable publication waits for the lock.
 
 The listener queue is upstream of authorization. The paused worker has
 already spent an approval. Neither test observes a downstream transport
