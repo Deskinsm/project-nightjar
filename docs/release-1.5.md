@@ -81,14 +81,20 @@ python -m json.tool "$HOME/nightjar-rehearsal/report.json"
 ```
 
 - Keep `private/` offline. It contains the original stopped synthetic control
-  file and SQLite database, including local path information. Never attach the
-  whole output directory. The fixture creates no old missions, approvals,
+  file, administrator lock file and SQLite database. These can reveal local paths.
+  Never attach the whole output directory.
+  The fixture creates no old missions, approvals,
   audit logs or checkpoints. Retain those separately for a real archive.
 - Inspect `report.json` for both commit IDs, separate installation and key IDs,
   the new purpose and pin, and the refusal results. Independently compare its
-  two SHA-256 entries with the archived files and retain the report digest
+  three SHA-256 entries with the archived files and retain the report digest
   separately. A missing report or nonzero exit means the run is incomplete.
   Use a new directory for another attempt.
+- Check `old_stop` against the original control file. The legacy host reports
+  `closed` and `durable` from its stop receipt and reads `enabled` from disk.
+  The runner requires the exact archive layout and matching file hashes
+  before and after the upgrade checks. This comparison covers names, types
+  and contents at those two points. It cannot rule out transient edits.
 - The old dry-run host must enable and publish a durable stop. The current
   registry must reject its unbound control file. On a fresh simulation
   registry the dry-run host must refuse enablement and the simulation host

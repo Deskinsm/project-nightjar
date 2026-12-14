@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import stat
 import subprocess
 import sys
 import tarfile
@@ -25,6 +26,7 @@ from scripts.model_acceptance import ROOT, check_imports, clean_revision, issue,
 LEGACY = "f23986ac6c1b7373b8a4b11c010f4af665ceebec"
 SOURCE_SHA256 = "d48df1d806747ac69e753fe5e9c2aea0c1f17297db44b7046c7bf81adbe73dbb"
 LEGACY_RUN = """
+import json
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path.cwd() / 'src'))
@@ -47,7 +49,13 @@ if not session.durable or not host.enable(session, pin) or reg.inspect(require_e
 stop = host.publish_stop(host.stop())
 if not stop.closed or not stop.durable or reg.inspect() != pin:
     raise RuntimeError('Legacy stop failed')
-print(pin.model_dump_json())
+control = json.loads(reg.control.read_bytes())
+print(json.dumps({
+    "pin": pin.model_dump(mode="json"),
+    "closed": stop.closed,
+    "durable": stop.durable,
+    "enabled": control["enabled"],
+}))
 """
 
 
@@ -57,7 +65,7 @@ def registry(root: Path) -> OfflineRegistry:
     return OfflineRegistry(root / "admin", root / "state/registry.db")
 
 
-def legacy_pin(archive: Path, work: Path) -> dict:
+def run_legacy(archive: Path, work: Path) -> dict:
     try:
         raw = subprocess.check_output(
             ["git", "--no-replace-objects", "archive", "--format=tar", LEGACY, "src/nightjar"],
@@ -92,12 +100,22 @@ def legacy_pin(archive: Path, work: Path) -> dict:
 
 
 def digests(root: Path) -> dict:
-    state = root / "state"
-    require(list(state.iterdir()) == [state / "registry.db"], "Unexpected database sidecar")
-    return {
-        name: hashlib.sha256((root / name).read_bytes()).hexdigest()
-        for name in ("admin/control.json", "state/registry.db")
+    """Check the entire fixed layout before hashing any archived files."""
+    layout = {
+        root: {"admin", "state"},
+        root / "admin": {"control.json", "admin.lock"},
+        root / "state": {"registry.db"},
     }
+    for directory, expected in layout.items():
+        require(stat.S_ISDIR(directory.lstat().st_mode), "Invalid archive directory")
+        require({p.name for p in directory.iterdir()} == expected, "Unexpected archive layout")
+    hashes = {}
+    for name in ("admin/control.json", "admin/admin.lock", "state/registry.db"):
+        path = root / name
+        info = path.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "Invalid archive file")
+        hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashes
 
 
 def check_old(old: OfflineRegistry, pin: dict) -> str:
@@ -165,7 +183,13 @@ def collect(output: Path) -> dict:
     old = registry(archive)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp).resolve()
-        previous = legacy_pin(archive, work)
+        legacy = run_legacy(archive, work)
+        previous = legacy["pin"]
+        stop = {field: legacy[field] for field in ("closed", "durable", "enabled")}
+        require(
+            stop["closed"] is True and stop["durable"] is True and stop["enabled"] is False,
+            "Legacy stop unconfirmed",
+        )
         hashes = digests(archive)
         refusal = check_old(old, previous)
         current = check_new(registry(work), previous)
@@ -177,7 +201,7 @@ def collect(output: Path) -> dict:
         "source_commit": LEGACY,
         "destination_commit": revision,
         "old_pin": previous,
-        "old_stop": {"closed": True, "durable": True, "enabled": False},
+        "old_stop": stop,
         "archive_sha256": hashes,
         **current,
         "missing_purpose_error": refusal,
