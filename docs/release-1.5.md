@@ -63,6 +63,42 @@ artifacts with the source and destination revisions and installation IDs.
   request handling, record the failing step and error. An absent ledger
   entry alone cannot demonstrate refusal.
 
+### Rehearse the registry upgrade offline
+
+Use a full, clean POSIX Git checkout with the editable development install
+[described below](#reproduce-the-model-evidence). The runner reads the last
+pre-purpose source at [`f23986a`](https://github.com/Deskinsm/project-nightjar/commit/f23986ac6c1b7373b8a4b11c010f4af665ceebec)
+from local Git history and checks a pinned digest before importing it in
+a separate interpreter. Both revisions use the current Python dependencies.
+No operator paths, keys, simulator connection or external service are needed.
+
+Choose a new directory under trusted private storage outside the checkout.
+The registry rejects unsafe writable ancestors.
+
+```sh
+python -m scripts.migration_rehearsal "$HOME/nightjar-rehearsal"
+python -m json.tool "$HOME/nightjar-rehearsal/report.json"
+```
+
+- Keep `private/` offline. It contains the original stopped synthetic control
+  file and SQLite database, including local path information. Never attach the
+  whole output directory. The fixture creates no old missions, approvals,
+  audit logs or checkpoints. Retain those separately for a real archive.
+- Inspect `report.json` for both commit IDs, separate installation and key IDs,
+  the new purpose and pin, and the refusal results. Independently compare its
+  two SHA-256 entries with the archived files and retain the report digest
+  separately. A missing report or nonzero exit means the run is incomplete.
+  Use a new directory for another attempt.
+- The old dry-run host must enable and publish a durable stop. The current
+  registry must reject its unbound control file. On a fresh simulation
+  registry the dry-run host must refuse enablement and the simulation host
+  must accept it. Both decisions occur before request handling, so no refusal
+  ledger is expected. The runner checks a fresh synthetic signature without
+  submitting it. It performs zero handoffs and discards the new registry.
+
+This rehearsal supports human review. It cannot establish independent pin
+custody, human approval, external simulator behavior or release sign-off.
+
 ## Review history
 
 **Claude, an AI assistant, wrote all eleven reviews below at the project
