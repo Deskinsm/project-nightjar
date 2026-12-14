@@ -10,18 +10,24 @@ that release.
 
 ## Release checklist
 
+Bump the package version from `0.1.1` to the approved release version
+before selecting the final candidate. The bump changes the commit and
+requires a fresh run of every check, including evidence collection.
+
 Copy this checklist into the release review outside the candidate tree.
 Record the full merged commit, reviewer, UTC date, result and evidence link
 for each item. Leave missing or ambiguous evidence open. If the candidate
 changes, review the diff and repeat the checks against the new revision.
 
-- [ ] **Independent review.** Reconcile the [review history](#review-history)
+- [ ] **Independent human sign-off.** Have an independent human reviewer
+  reconcile the [review history](#review-history)
   with the candidate, including the five follow-up diffs. Record how each
   finding was resolved and who checked it. Rehearse the
   [upgrade procedure](key-custody.md#installation-purpose) with disposable
   data. Confirm the old installation stays stopped, its evidence is retained
   offline, and missing purpose or a mismatched host fails closed. Verify
   fresh directories, installation ID, key, independent pin and approvals.
+  Retain the [migration evidence](#migration-evidence) with the review record.
 - [ ] **External simulator boundary.** Apply the
   [acceptance criteria](simulator-boundary.md) before enabling external
   dispatch. Retain predeclared limits, clock uncertainty and independent
@@ -40,7 +46,30 @@ changes, review the diff and repeat the checks against the new revision.
 
 Physical aircraft, hardware tests and other domains are outside this release.
 
+## Migration evidence
+
+Keep a private rehearsal record outside the release bundle. Retain these
+artifacts with the source and destination revisions and installation IDs.
+
+- The old host’s durable stop result and archived `control.json` showing
+  `enabled: false`. Record the old pin from the original software when
+  available. The pin returned by `inspect()` alone cannot establish stop state.
+- SHA-256 digests of the archived old controls, database, approvals,
+  checkpoints and logs. Keep the digest list separately from the archive.
+- The new pin JSON showing its purpose, installation ID and key ID.
+  Compare it with the independently retained administrator pin.
+- Separate refusal outputs for missing purpose and a mismatched host.
+  Include corresponding ledger entries when emitted. For refusals before
+  request handling, record the failing step and error. An absent ledger
+  entry alone cannot demonstrate refusal.
+
 ## Review history
+
+**Claude, an AI assistant, wrote all eleven reviews below at the project
+owner’s request.** The owner’s GitHub account (`Deskinsm`) posted them,
+so GitHub displays that account as the author. These comments document
+AI review of the design and code. They do not satisfy the independent
+human sign-off required above.
 
 Baseline [`efea447`](https://github.com/Deskinsm/project-nightjar/commit/efea447ae7ce20f3b5d263d218560cdc4f838e75)
 merged #43. [All six CI jobs passed](https://github.com/Deskinsm/project-nightjar/actions/runs/49223745886).
@@ -51,13 +80,12 @@ The Windows job runs a subset. The package version at this baseline is
 Each PR link opens the latest review comment used in this audit. The middle
 column names the commit discussed in that comment. The last column compares
 it with the PR head at merge. A matching revision establishes review coverage
-for that change alone. GitHub records all eleven as comments. The integrated
-release still needs independent sign-off.
+for that change alone.
 
 | Review and scope | Reviewed | PR head and follow-up |
 | --- | --- | --- |
-| [#33](https://github.com/Deskinsm/project-nightjar/pull/33#pullrequestreview-6320725262) Registry and revocation | `075c057` | [`b37f7d9`](https://github.com/Deskinsm/project-nightjar/compare/075c057..b37f7d9) Revocation intent before SQLite access and key checks. #35 retested the locked-database case. |
-| [#34](https://github.com/Deskinsm/project-nightjar/pull/34#pullrequestreview-6320725311) Key validation | `07b0f9d` | [`991a266`](https://github.com/Deskinsm/project-nightjar/compare/07b0f9d..991a266) Handling unavailable native bindings and associated tests. |
+| [#33](https://github.com/Deskinsm/project-nightjar/pull/33#pullrequestreview-6320725262) Registry and revocation | `075c057` | [`b37f7d9`](https://github.com/Deskinsm/project-nightjar/compare/075c057..b37f7d9) Revocation intent before SQLite access, key checks and database path validation. Canonical database path checks moved from construction to use. #35 retested the locked-database revocation case. |
+| [#34](https://github.com/Deskinsm/project-nightjar/pull/34#pullrequestreview-6320725311) Key validation | `07b0f9d` | [`991a266`](https://github.com/Deskinsm/project-nightjar/compare/07b0f9d..991a266) Unavailable PyNaCl bindings cause refusal. The diagnostic `Invalid Ed25519 public point` also covers this installation failure. |
 | [#35](https://github.com/Deskinsm/project-nightjar/pull/35#pullrequestreview-6320953701) Reservation and replay | `be8dcd2` | Same revision |
 | [#36](https://github.com/Deskinsm/project-nightjar/pull/36#pullrequestreview-6321218148) Key generation | `5fe6749` | [`f856fe6`](https://github.com/Deskinsm/project-nightjar/compare/5fe6749..f856fe6) Passphrase minimum and private key write ordering. |
 | [#37](https://github.com/Deskinsm/project-nightjar/pull/37#pullrequestreview-6321496905) Human review | `9a2486c` | [`ec50d70`](https://github.com/Deskinsm/project-nightjar/compare/9a2486c..ec50d70) Home capture age display and minimum approval lifetime. |
