@@ -214,6 +214,45 @@ unchanged throughout. These checks assume trusted Git and Python environments
 and cannot detect every transient change. Discard earlier bundles from
 `490eea4` and regenerate on the exact reviewed release commit.
 
+## Verify a bundle offline
+
+Use a trusted POSIX installation of this revision with the core dependencies.
+Run from the trusted checkout, outside the evidence directory. Supply the
+full candidate commit from the review record and the SHA-256 digest of the
+original `manifest.json` or `report.json` retained separately at collection.
+Each run has its own digest. Use lowercase hexadecimal. Deriving the expected
+digest from the copy under review would defeat the origin check.
+
+```sh
+python -B -m scripts.verify_evidence direct evidence/model-direct --commit "$CANDIDATE" --sha256 "$DIRECT_SHA256"
+python -B -m scripts.verify_evidence socket evidence/model-socket --commit "$CANDIDATE" --sha256 "$SOCKET_SHA256"
+python -B -m scripts.verify_evidence migration "$HOME/nightjar-rehearsal" --commit "$CANDIDATE" --sha256 "$REPORT_SHA256"
+python -B -m scripts.verify_evidence report-only review-copy --commit "$CANDIDATE" --sha256 "$REPORT_SHA256"
+```
+
+| Mode | Required contents and checks |
+| --- | --- |
+| `direct` or `socket` | Exact six-case model layout and transport, 19 file digests, fixture identity, Ed25519 signatures, mission and policy bindings, replay equality, nonce uniqueness outside replay, seven audit chains, final heads, counts and event details. |
+| `migration` | Original rehearsal directory with report and private archive. Checks both pins, stop and host observations, exact archive inventory, all three hashes and archived control. The database is hashed and its header checked without opening SQLite. Keep this review local. |
+| `report-only` | Separate directory containing only `report.json`. Checks the report against its digest and expected fields. Does **not** verify any private files or independently establish the old stop. |
+
+Exit 0 means consistent within the selected scope. Exit 1 means evidence
+was rejected. Invalid arguments exit 2. Treat any error or missing evidence
+as an open gate. Use a static copy under trusted parent directories. The
+reader rejects extra entries, links, special files and duplicate JSON keys.
+Limits are 64 KiB per input, 4 KiB for the archived control and 4 MiB for
+the database. The reader accepts directories only and never extracts ZIPs.
+
+The verifier uses its own scenario expectations and the project's read-only
+signature and audit primitives. It never runs a collector, executes a mission
+or consults a live registry. The retained digest anchors the bundled public
+key. Historical signature checks confer no current authority. Commit matching
+checks the recorded revision against the supplied SHA. It cannot prove what
+code ran. Reported timings, reservation counts and registry decisions remain
+collector observations. Compare versions with the collection record and
+review both transports. These checks cannot establish PX4 behavior or
+replace independent human review.
+
 ## Inspect the candidate bundles
 
 1. Capture the SHA-256 digest of each original `manifest.json` separately
