@@ -174,6 +174,9 @@ See [the chain format and limits](docs/project-record.md#audit-chain-verificatio
 The [1.5 release checklist](docs/release-1.5.md) documents Claude’s AI reviews
 and how to reproduce six synthetic scenarios. Independent human sign-off
 and external simulator validation remain open.
+
+[Verify a model or migration bundle offline](docs/release-1.5.md#verify-a-bundle-offline)
+using a separately retained digest and the expected commit.
 The [architecture](docs/architecture.md) explains which checks occur
 before and after reservation.
 
