@@ -101,3 +101,58 @@ cannot establish trusted provenance or detect ignored files. This diagnostic
 does not test simulator startup, runtime compatibility, clock alignment,
 stop ordering or recovery. The [external acceptance criteria](simulator-boundary.md)
 remain open even after a successful check and manual review.
+
+## Retain and verify a rehearsal
+
+Use the dev environment above for both commands. The readiness verifier uses
+`packaging` from that environment to check the v1 dependency ranges. Prepare
+a trusted, private output parent outside the checkout and trial directories.
+Choose a new RUN_DIR for every attempt. Never reuse a failed run's name.
+
+```sh
+python scripts/simulation_readiness.py \
+  --revision "$NIGHTJAR_REVISION" \
+  --px4-binary "$PX4_BINARY" --px4-sha256 "$PX4_SHA256" \
+  --admin-dir "$ADMIN_DIR" --state-dir "$STATE_DIR" \
+  --evidence-dir "$RUN_DIR"
+```
+
+Retain the printed report SHA-256 separately in a trusted review record.
+Include the operator, guest image digest, reviewed configuration, actual
+exit status and manual isolation findings. Preserve failures. Completed
+Linux diagnostics create a private directory with one `readiness.json`,
+including UTC start time, kernel, architecture, Python, SQLite, package
+versions, checkout-relative import origin, observed identities, network
+snapshot and each check's result. Unavailable observations may be empty.
+Interface names are capped at 64 entries. Review before sharing. No absolute
+installation paths, registry contents, credentials or executable bytes are
+needed. Without `--evidence-dir` the diagnostic remains console-only.
+
+Invalid arguments, unsupported systems, interruptions or storage errors
+may leave no report. Preserve any partial output separately. A missing
+digest or failed publication invalidates the attempt. The writer refuses
+existing directories. Never repair or complete a partial bundle by hand.
+
+On a trusted review machine use the independently approved candidate commit,
+binary SHA-256 and retained REPORT_SHA256. Do not take these values from the
+bundle under review. The verifier reads only the report.
+
+```sh
+python scripts/verify_evidence.py readiness "$RUN_DIR" \
+  --commit "$NIGHTJAR_REVISION" --px4-sha256 "$PX4_SHA256" \
+  --sha256 "$REPORT_SHA256"
+```
+
+| Verifier exit | Meaning |
+| --- | --- |
+| 0 | Consistent record of passing automated prerequisites only |
+| 4 | Consistent record of failed prerequisites. Keep it and repeat after correction. |
+| 1 or 2 | Rejected evidence or invalid invocation. Investigate before repeating. |
+
+Treat any other outcome as incomplete. Review the manual checklist above,
+including hardware passthrough, host channels, mount locality and credential
+isolation, with a second person. Record unresolved items explicitly. A digest
+detects later changes relative to a trusted copy. It cannot authenticate the
+collector, prove that observations were truthful or rule out changes during
+or after collection. Neither this report nor a manual isolation review closes
+the external simulator boundary, PX4 acceptance or human release review.

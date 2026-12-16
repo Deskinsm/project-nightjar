@@ -28,7 +28,8 @@ changes, review the diff and repeat the checks against the new revision.
   offline, and missing purpose or a mismatched host fails closed. Verify
   fresh directories, installation ID, key, independent pin and approvals.
   Retain the [migration evidence](#migration-evidence) with the review record.
-- [ ] **External simulator boundary.** Review [lab isolation](simulation-readiness.md), then apply the
+- [ ] **External simulator boundary.** Review [lab isolation](simulation-readiness.md) and
+  [retain each rehearsal](simulation-readiness.md#retain-and-verify-a-rehearsal), then apply the
   [acceptance criteria](simulator-boundary.md) before enabling external
   dispatch. Retain predeclared limits, clock uncertainty and independent
   traces for both stop orderings, stale queued work and independent recovery.

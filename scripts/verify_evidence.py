@@ -1,4 +1,4 @@
-"""Read-only checks for Nightjar 1.5 synthetic evidence. No collection or dispatch."""
+"""Read-only checks for Nightjar 1.5 simulation evidence. No collection or dispatch."""
 
 from __future__ import annotations
 
@@ -439,11 +439,121 @@ def model(root, manifest, commit, transport):
     )
 
 
-def verify(path, kind, commit, sha256):
+def readiness(report, commit, px4):
+    """Check report consistency, without consulting the reviewer's machine."""
+    from packaging.specifiers import SpecifierSet
+
+    require(isinstance(px4, str) and re.fullmatch("[0-9a-f]{64}", px4), "Expected PX4 SHA-256")
+    checks = report["checks"]
+    observed = report["observed"]
+    require(
+        set(checks)
+        == {"python", "checkout", "dependencies", "network", "registry", "audit", "peer", "binary"}
+        and all(type(value) is bool for value in checks.values()),
+        "Invalid prerequisite results",
+    )
+    started = datetime.fromisoformat(report["started_utc"])
+    require(
+        started.utcoffset() is not None and report["started_utc"].endswith("+00:00"), "Expected UTC"
+    )
+    failed = not all(checks.values())
+    same(
+        report,
+        {
+            "format": "nightjar-readiness-v1",
+            "scope": "Linux prerequisites only",
+            "started_utc": started.isoformat(),
+            "commit": commit,
+            "px4_sha256": px4,
+            "observed": observed,
+            "checks": checks,
+            "exit_code": int(failed),
+        },
+        "Readiness metadata or outcome mismatch",
+    )
+    require(
+        set(observed)
+        == {
+            "python",
+            "sqlite",
+            "kernel",
+            "architecture",
+            "origin",
+            "head",
+            "binary_sha256",
+            "interfaces",
+            "interface_count",
+            "flags",
+            "packages",
+        },
+        "Unexpected observation fields",
+    )
+    for name in ("python", "sqlite", "kernel", "architecture"):
+        value = observed[name]
+        require(
+            isinstance(value, str) and 0 < len(value) <= 128 and value.isprintable(),
+            "Invalid environment",
+        )
+    for name, size in (("head", 40), ("binary_sha256", 64)):
+        value = observed[name]
+        require(value is None or re.fullmatch(f"[0-9a-f]{{{size}}}", value), "Invalid identity")
+    require(not checks["checkout"] or observed["head"] == commit, "Checkout mismatch")
+    require(not checks["binary"] or observed["binary_sha256"] == px4, "Simulator digest mismatch")
+    require(
+        not checks["python"] or re.fullmatch(r"3[.]1[0-4][.][0-9]+", observed["python"]),
+        "Unsupported Python",
+    )
+    packages = observed["packages"]
+    # Record the v1 lab profile independently of the machine doing verification.
+    ranges = {
+        "pydantic": ">=2.7,<3",
+        "cryptography": ">=45,<50",
+        "PyNaCl": ">=1.6.2,<2",
+        "pycryptodomex": ">=3.24.2,<4",
+        "pytest": ">=8,<9",
+        "ruff": ">=0.5,<1",
+    }
+    require(
+        isinstance(packages, dict)
+        and packages.keys() <= ranges.keys()
+        and all(isinstance(v, str) and 0 < len(v) <= 128 for v in packages.values()),
+        "Invalid package inventory",
+    )
+    origin = "src/nightjar/__init__.py"
+    require(observed["origin"] in (None, origin), "Invalid import origin")
+    if checks["dependencies"]:
+        require(
+            observed["origin"] == origin
+            and packages.keys() == ranges.keys()
+            and all(packages[name] in SpecifierSet(spec) for name, spec in ranges.items()),
+            "Dependency mismatch",
+        )
+    flags = observed["flags"]
+    names = observed["interfaces"]
+    count = observed["interface_count"]
+    require(
+        isinstance(names, list)
+        and all(isinstance(n, str) and 0 < len(n) <= 15 for n in names)
+        and (
+            (count is None and not names)
+            or (type(count) is int and count >= 0 and min(count, 64) == len(names))
+        )
+        and (flags is None or (type(flags) is int and 0 <= flags <= 65535 and names == ["lo"])),
+        "Invalid interface observations",
+    )
+    if checks["network"]:
+        require(names == ["lo"] and flags is not None and flags & 9 == 9, "Loopback mismatch")
+    return 4 if failed else 0
+
+
+def verify(path, kind, commit, sha256, px4=None):
     require(os.name == "posix", "POSIX required")
     require(re.fullmatch("[0-9a-f]{40}", commit), "Expected full Git commit")
     require(re.fullmatch("[0-9a-f]{64}", sha256), "Expected SHA-256")
-    if kind in ("direct", "socket"):
+    require(kind == "readiness" or px4 is None, "Unexpected simulator digest")
+    if kind == "readiness":
+        index, entries = "readiness.json", set()
+    elif kind in ("direct", "socket"):
         index, entries = "manifest.json", set(CASES)
     else:
         require(kind in ("migration", "report-only"), "Unknown evidence kind")
@@ -452,6 +562,8 @@ def verify(path, kind, commit, sha256):
         raw = read(root, index)
         require(digest(raw) == sha256, "Trusted digest mismatch")
         report = decode(raw)
+        if kind == "readiness":
+            return readiness(report, commit, px4)
         revision = "commit" if index == "manifest.json" else "destination_commit"
         require(report[revision] == commit, "Candidate commit mismatch")
         if index == "manifest.json":
@@ -463,18 +575,22 @@ def verify(path, kind, commit, sha256):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("direct", "socket", "migration", "report-only"))
+    parser.add_argument(
+        "kind", choices=("direct", "socket", "migration", "report-only", "readiness")
+    )
     parser.add_argument("directory", type=Path)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--sha256", required=True)
+    parser.add_argument("--px4-sha256")
     args = parser.parse_args(argv)
     try:
-        verify(args.directory, args.kind, args.commit, args.sha256)
+        result = verify(args.directory, args.kind, args.commit, args.sha256, args.px4_sha256)
     except Rejected as exc:
         print(f"Rejected: {exc}", file=sys.stderr)
         return 1
     except (
         OSError,
+        ImportError,
         sqlite3.Error,
         ValueError,
         TypeError,
@@ -485,6 +601,14 @@ def main(argv=None):
     ):
         print("Rejected: malformed, unsafe or unreadable evidence", file=sys.stderr)
         return 1
+    if args.kind == "readiness":
+        print(
+            "Consistent record of FAILED prerequisites."
+            if result
+            else "Automated prerequisites passed as recorded."
+        )
+        print("Host isolation unverified. No PX4 acceptance or human sign-off.")
+        return result
     if args.kind == "report-only":
         print(f"Migration report consistent for {args.commit}. Private archive NOT checked.")
     else:

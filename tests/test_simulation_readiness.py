@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -152,8 +153,8 @@ def test_diagnostic(probe, binary, monkeypatch, capsys, lab):
     args = ["--revision", "1" * 40, "--px4-binary", str(path), "--px4-sha256", digest]
     args.extend(["--admin-dir", str(lab[0]), "--state-dir", str(lab[1])])
     monkeypatch.setattr(sys, "base_prefix", "test-base")
-    monkeypatch.setattr(probe, "checkout_matches", lambda rev: True)
-    monkeypatch.setattr(probe, "loopback_only", lambda: True)
+    monkeypatch.setattr(probe, "checkout_matches", lambda rev, observed: True)
+    monkeypatch.setattr(probe, "loopback_only", lambda observed: True)
     calls = []
 
     def denied(family, kind):
@@ -171,16 +172,140 @@ def test_diagnostic(probe, binary, monkeypatch, capsys, lab):
     assert "Manual isolation review and PX4 acceptance still required" in capsys.readouterr().out
     assert digest in output and "host isolation unverified" in output
 
-    def unavailable():
+    def unavailable(observed):
         raise PermissionError
 
     monkeypatch.setattr(probe, "loopback_only", unavailable)
     assert probe.main(args) == 1
     assert "FAIL  Active loopback" in capsys.readouterr().out
-    monkeypatch.setattr(probe, "loopback_only", lambda: True)
+    monkeypatch.setattr(probe, "loopback_only", lambda observed: True)
     path.unlink()
     assert probe.main(args) == 1
     assert "FAIL  Executable" in capsys.readouterr().out
     monkeypatch.setattr(sys, "platform", "win32")
     assert probe.main(args) == 1
     assert "Linux required" in capsys.readouterr().out
+
+
+@pytest.fixture
+def rehearsal(probe, binary, lab, monkeypatch, tmp_path):
+    from scripts import verify_evidence
+
+    path, digest = binary
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=probe.ROOT, text=True).strip()
+    root = tmp_path / "record"
+    monkeypatch.setattr(sys, "base_prefix", "test-base")
+    monkeypatch.setattr(probe.socket, "if_nameindex", lambda: [(1, "lo")])
+    monkeypatch.setattr(probe, "loopback_flags", lambda: 9)
+    monkeypatch.setattr(probe, "local_socket", lambda: True)
+    args = [
+        "--revision",
+        head,
+        "--px4-binary",
+        str(path),
+        "--px4-sha256",
+        digest,
+        "--admin-dir",
+        str(lab[0]),
+        "--state-dir",
+        str(lab[1]),
+        "--evidence-dir",
+        str(root),
+    ]
+    report = root / "readiness.json"
+
+    def verify(trusted=None, revision=head, px4=digest):
+        return verify_evidence.main(
+            [
+                "readiness",
+                str(root),
+                "--commit",
+                revision,
+                "--sha256",
+                trusted or hashlib.sha256(report.read_bytes()).hexdigest(),
+                "--px4-sha256",
+                px4,
+            ]
+        )
+
+    return args, report, verify
+
+
+def test_rehearsal_record(probe, rehearsal, tmp_path, capsys):
+    args, report, verify = rehearsal
+    assert probe.main(args) == 0
+    raw = report.read_bytes()
+    trusted = hashlib.sha256(raw).hexdigest()
+    assert trusted in capsys.readouterr().out
+    assert os.fsencode(tmp_path) not in raw and os.fsencode(probe.ROOT) not in raw
+    assert b"src/nightjar/__init__.py" in raw
+    assert report.parent.stat().st_mode & 0o077 == 0
+    assert verify(trusted) == 0
+    assert verify(revision="0" * 40) == 1
+    assert verify(px4="0" * 64) == 1
+    assert probe.main(args) == 1
+    assert report.read_bytes() == raw
+    report.write_bytes(raw + b" ")
+    assert verify(trusted) == 1
+
+
+def test_failed_rehearsal(probe, rehearsal, monkeypatch, capsys):
+    args, report, verify = rehearsal
+    monkeypatch.setattr(probe.socket, "if_nameindex", lambda: [(1, "lo"), (2, "eth0")])
+    assert probe.main(args) == 1
+    assert b"eth0" in report.read_bytes()
+    assert verify() == 4
+    assert "FAILED prerequisites" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("head", "0" * 40),
+        ("origin", "/private/wrong"),
+        ("binary_sha256", "f" * 64),
+        ("flags", 1),
+        ("interfaces", ["eth0"]),
+        ("packages", {}),
+        ("python", "3.9.0"),
+    ],
+)
+def test_inconsistent_observations(probe, rehearsal, key, value):
+    args, report, verify = rehearsal
+    assert probe.main(args) == 0
+    record = json.loads(report.read_bytes())
+    record["observed"][key] = value
+    report.write_text(json.dumps(record))
+    assert verify() == 1
+
+
+@pytest.mark.parametrize("change", ["missing", "boolean", "failed", "extra", "duplicate"])
+def test_inconsistent_checks(probe, rehearsal, change):
+    args, report, verify = rehearsal
+    assert probe.main(args) == 0
+    record = json.loads(report.read_bytes())
+    if change == "missing":
+        del record["checks"]["peer"]
+    elif change == "boolean":
+        record["checks"]["peer"] = 1
+    elif change == "failed":
+        record["checks"]["peer"] = False
+    elif change == "extra":
+        record["release_approved"] = True
+    raw = json.dumps(record)
+    if change == "duplicate":
+        raw = '{"exit_code":0,' + raw[1:]
+    report.write_text(raw)
+    assert verify() == 1
+
+
+def test_interrupted_publication(probe, rehearsal, monkeypatch):
+    args, report, verify = rehearsal
+
+    def fail(*args):
+        raise OSError
+
+    monkeypatch.setattr(Path, "rename", fail)
+    assert probe.main(args) == 1
+    assert not report.exists()
+    assert verify(trusted="0" * 64) == 1
