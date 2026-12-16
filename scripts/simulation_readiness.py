@@ -1,0 +1,162 @@
+"""Offline diagnostics for a trusted Nightjar lab checkout. Never start PX4."""
+
+import argparse
+import hashlib
+import os
+import re
+import socket
+import sqlite3
+import stat
+import subprocess
+import sys
+from contextlib import closing
+from importlib import metadata, util
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+MAX_BYTES = 512 * 1024 * 1024
+
+
+def checkout_matches(revision):
+    def git(*args):
+        return subprocess.run(
+            ["git", "--no-optional-locks", "--no-replace-objects", *args],
+            cwd=ROOT,
+            capture_output=True,
+            check=True,
+            timeout=10,
+        ).stdout.strip()
+
+    return (
+        bool(re.fullmatch("[0-9a-f]{40}", revision))
+        and git("rev-parse", "--show-toplevel") == os.fsencode(ROOT)
+        and git("rev-parse", "HEAD") == revision.encode()
+        and not git("status", "--porcelain", "--untracked-files=all")
+    )
+
+
+def dependencies_match():
+    # Both parser dependencies come with the dev test environment.
+    from packaging.requirements import Requirement
+
+    if sys.version_info >= (3, 11):
+        import tomllib
+    else:
+        import tomli as tomllib
+
+    spec = util.find_spec("nightjar")
+    if (
+        not spec
+        or not spec.origin
+        or Path(spec.origin).resolve() != ROOT / "src/nightjar/__init__.py"
+    ):
+        return False
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    for item in project["dependencies"] + project["optional-dependencies"]["dev"]:
+        req = Requirement(item)
+        if metadata.version(req.name) not in req.specifier:
+            return False
+    return True
+
+
+def loopback_only(network=Path("/sys/class/net")):
+    return {p.name for p in network.iterdir()} == {"lo"} and bool(
+        int((network / "lo/flags").read_text(), 16) & 1
+    )
+
+
+def local_storage():
+    import fcntl
+
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "probe"
+        with path.open("xb") as first, path.open("rb") as second:
+            fcntl.flock(first, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                fcntl.flock(second, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                return False
+        with closing(sqlite3.connect(Path(tmp) / "probe.db", timeout=0)) as db:
+            db.execute("PRAGMA trusted_schema=OFF")
+            return db.execute("PRAGMA trusted_schema").fetchone() == (0,) and db.execute(
+                "PRAGMA journal_mode=WAL"
+            ).fetchone() == ("wal",)
+
+
+def local_socket():
+    with TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.bind(str(Path(tmp) / "probe.sock"))
+        sock.listen(1)
+        return hasattr(socket, "SO_PEERCRED")
+
+
+def binary_matches(path, expected):
+    if not re.fullmatch("[0-9a-f]{64}", expected):
+        return False
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= MAX_BYTES:
+        return False
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as handle:
+        if not os.path.samestat(before, os.fstat(fd)) or not os.access(path, os.X_OK):
+            return False
+        digest = hashlib.sha256()
+        remaining = before.st_size
+        while remaining:
+            chunk = handle.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                return False
+            digest.update(chunk)
+            remaining -= len(chunk)
+        after = path.lstat()
+        return (
+            os.path.samestat(before, after)
+            and before.st_ctime_ns == after.st_ctime_ns
+            and not handle.read(1)
+            and digest.hexdigest() == expected
+        )
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument(
+        "--revision", required=True, help="trusted Nightjar commit (40 lowercase hex)"
+    )
+    parser.add_argument("--px4-binary", type=Path, required=True)
+    parser.add_argument("--px4-sha256", required=True, help="independently retained binary digest")
+    args = parser.parse_args(argv)
+    print("External dispatch disabled. Manual isolation review and PX4 acceptance still required.")
+    if sys.platform != "linux":
+        print("FAIL  Linux required")
+        return 1
+    checks = [
+        (
+            "Python 3.10–3.14 virtual environment",
+            lambda: (3, 10) <= sys.version_info[:2] <= (3, 14) and sys.prefix != sys.base_prefix,
+        ),
+        ("Clean checkout at trusted revision", lambda: checkout_matches(args.revision)),
+        ("Local Nightjar import and core/dev package versions", dependencies_match),
+        ("Only loopback present and up", loopback_only),
+        ("Temporary file locking and SQLite", local_storage),
+        ("Private Unix socket and peer credential constant", local_socket),
+        (
+            "Executable file matches trusted PX4 digest",
+            lambda: binary_matches(args.px4_binary, args.px4_sha256),
+        ),
+    ]
+    failed = False
+    for label, check in checks:
+        try:
+            passed = check()
+        except (OSError, ValueError, ImportError, sqlite3.Error, subprocess.SubprocessError):
+            passed = False
+        print("PASS  " if passed else "FAIL  ", label, sep="")
+        failed |= not passed
+    return int(failed)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

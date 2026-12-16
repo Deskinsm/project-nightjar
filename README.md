@@ -182,6 +182,8 @@ before and after reservation.
 
 ## PX4 acceptance status
 
+See the [offline Linux lab readiness check](docs/simulation-readiness.md) for preparation only.
+
 The legacy harness and failure adapter now exit 4 before dispatch. Historical
 procedures remain in [the acceptance record](docs/px4-acceptance.md). A
 supervised transport still needs independent stop-ordering and timing tests

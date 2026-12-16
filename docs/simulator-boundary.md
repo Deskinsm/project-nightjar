@@ -7,6 +7,8 @@ evidence needed to review a future isolated PX4 software simulator. The
 
 ## What can be checked today
 
+Start with the [Linux lab readiness check](simulation-readiness.md). It cannot establish external acceptance.
+
 Run `python -m pytest -q tests/test_cli_mavsdk.py` on a POSIX checkout
 with Unix sockets. These tests use disposable registries and synthetic
 missions. No simulator service is required.
