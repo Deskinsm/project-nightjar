@@ -533,7 +533,7 @@ def readiness(report, commit, px4):
     count = observed["interface_count"]
     require(
         isinstance(names, list)
-        and all(isinstance(n, str) and 0 < len(n) <= 15 for n in names)
+        and all(isinstance(n, str) and n.isprintable() and 0 < len(n) <= 15 for n in names)
         and (
             (count is None and not names)
             or (type(count) is int and count >= 0 and min(count, 64) == len(names))

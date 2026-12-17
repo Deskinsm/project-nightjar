@@ -90,7 +90,9 @@ def loopback_only(observed=None):
     # A bind-mounted sysfs can describe a different network namespace.
     interfaces = socket.if_nameindex()
     if observed is not None:
-        observed["interfaces"] = [name for _, name in interfaces[:64]]
+        observed["interfaces"] = [
+            name if name.isprintable() else "<redacted>" for _, name in interfaces[:64]
+        ]
         observed["interface_count"] = len(interfaces)
     print("      Kernel interfaces", ascii(interfaces))
     if len(interfaces) != 1 or interfaces[0][1] != "lo":
@@ -199,19 +201,53 @@ def binary_matches(path, expected, observed=None):
         )
 
 
+def sync_directory(directory):
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def prepare_directory(args):
+    # Creating the output must never supply a missing prerequisite.
+    directory = args.evidence_dir.resolve()
+    reserved = [ROOT, args.admin_dir.resolve(), args.state_dir.resolve()]
+    if any(directory.is_relative_to(path) or path.is_relative_to(directory) for path in reserved):
+        raise ValueError
+    try:
+        from nightjar.audit import default_audit_directory
+        from nightjar.supervised_run import _endpoint
+    except ImportError:
+        # Still collect a failure if the lab installation is incomplete.
+        # Without the runtime paths we cannot safely create the destination early.
+        return False
+    reserved = [default_audit_directory().resolve(), _endpoint().parent.resolve()]
+    if any(directory.is_relative_to(path) or path.is_relative_to(directory) for path in reserved):
+        raise ValueError
+    args.evidence_dir.mkdir(mode=0o700)
+    sync_directory(args.evidence_dir.parent)
+    return True
+
+
 def save_report(directory, report):
-    # A failed write can leave a partial file, never a valid bundle.
     raw = (json.dumps(report, sort_keys=True, allow_nan=False) + "\n").encode()
     if len(raw) > 65536 or directory.resolve().is_relative_to(ROOT):
         raise ValueError
-    directory.mkdir(mode=0o700)
     pending = directory / ".partial"
-    with pending.open("xb") as stream:
+    fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as stream:
+        os.fchmod(stream.fileno(), 0o600)
         stream.write(raw)
         stream.flush()
         os.fsync(stream.fileno())
     pending.rename(directory / "readiness.json")
-    print("Retain separately. Report SHA-256", hashlib.sha256(raw).hexdigest())
+    sync_directory(directory)
+    print(
+        "Reviewer: retain this output separately now. Report SHA-256",
+        hashlib.sha256(raw).hexdigest(),
+        flush=True,
+    )
 
 
 def main(argv=None):
@@ -234,6 +270,15 @@ def main(argv=None):
     if sys.platform != "linux":
         print("FAIL  Linux required")
         return 1
+    if args.evidence_dir:
+        try:
+            prepared = prepare_directory(args)
+        except (OSError, ValueError, KeyError, RuntimeError):
+            print(
+                "Use a fresh writable evidence directory outside the checkout and trial folders.",
+                file=sys.stderr,
+            )
+            return 1
     print("      Python", sys.version.split()[0], "SQLite", sqlite3.sqlite_version)
     system = os.uname()
     print("      Linux kernel", ascii(system.release), "architecture", ascii(system.machine))
@@ -315,10 +360,13 @@ def main(argv=None):
             "exit_code": status,
         }
         try:
+            if not prepared:
+                args.evidence_dir.mkdir(mode=0o700)
+                sync_directory(args.evidence_dir.parent)
             save_report(args.evidence_dir, report)
         except (OSError, ValueError):
             print(
-                "Evidence not saved. Use a fresh writable directory outside the checkout.",
+                "Evidence publication unconfirmed. Discard any unpinned report and repeat in a new directory.",
                 file=sys.stderr,
             )
             return 1

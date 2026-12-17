@@ -117,16 +117,28 @@ python scripts/simulation_readiness.py \
   --evidence-dir "$RUN_DIR"
 ```
 
-Retain the printed report SHA-256 separately in a trusted review record.
+At collection time, have the reviewer capture the collector's full on-screen
+output, including the printed report SHA-256, in a trusted record separate
+from the bundle. Compare it with the report during review. Never substitute a
+digest computed from the bundle after handoff.
 Include the operator, guest image digest, reviewed configuration, actual
 exit status and manual isolation findings. Preserve failures. Completed
 Linux diagnostics create a private directory with one `readiness.json`,
 including UTC start time, kernel, architecture, Python, SQLite, package
 versions, checkout-relative import origin, observed identities, network
 snapshot and each check's result. Unavailable observations may be empty.
-Interface names are capped at 64 entries. Review before sharing. No absolute
+The report retains up to 64 interface names and replaces nonprintable names
+with `<redacted>`. Review before sharing. No absolute
 installation paths, registry contents, credentials or executable bytes are
 needed. Without `--evidence-dir` the diagnostic remains console-only.
+
+With a working installation, the collector creates a new 0700 directory
+before probing. Keep it separate from the checkout, registry, audit and
+socket directories. If missing runtime imports prevent resolving the trial
+paths, directory creation is deferred until after the probes. The collector
+syncs the parent directory, writes and syncs a 0600 temporary file, renames
+it and syncs the report directory before printing the digest. This relies
+on the local filesystem honoring sync requests.
 
 Invalid arguments, unsupported systems, interruptions or storage errors
 may leave no report. Preserve any partial output separately. A missing
@@ -148,6 +160,13 @@ python scripts/verify_evidence.py readiness "$RUN_DIR" \
 | 0 | Consistent record of passing automated prerequisites only |
 | 4 | Consistent record of failed prerequisites. Keep it and repeat after correction. |
 | 1 or 2 | Rejected evidence or invalid invocation. Investigate before repeating. |
+
+The registry, audit and socket peer rows contain only yes/no results.
+The verifier checks their presence, type and agreement with the overall
+outcome. It has no independent observations to confirm these three checks.
+A complete rewrite can pass if the reviewer also trusts a replacement
+digest. The report is unsigned. The separately retained output and original
+digest are therefore essential.
 
 Treat any other outcome as incomplete. Review the manual checklist above,
 including hardware passthrough, host channels, mount locality and credential

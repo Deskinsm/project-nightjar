@@ -309,3 +309,78 @@ def test_interrupted_publication(probe, rehearsal, monkeypatch):
     assert probe.main(args) == 1
     assert not report.exists()
     assert verify(trusted="0" * 64) == 1
+
+
+def test_private_report_with_permissive_umask(probe, rehearsal):
+    args, report, _ = rehearsal
+    previous = os.umask(0)
+    try:
+        assert probe.main(args) == 0
+    finally:
+        os.umask(previous)
+    assert report.stat().st_mode & 0o777 == 0o600
+    assert report.parent.stat().st_mode & 0o777 == 0o700
+
+
+def test_no_digest_when_directory_sync_fails(probe, rehearsal, monkeypatch, capsys):
+    args, report, _ = rehearsal
+    sync = probe.sync_directory
+
+    def fail_after_rename(directory):
+        if directory == report.parent:
+            assert report.is_file()
+            raise OSError
+        sync(directory)
+
+    monkeypatch.setattr(probe, "sync_directory", fail_after_rename)
+    assert probe.main(args) == 1
+    output = capsys.readouterr()
+    assert "Report SHA-256" not in output.out
+    assert "publication unconfirmed" in output.err
+
+
+@pytest.mark.parametrize("case", ["exists", "admin", "audit", "socket", "checkout"])
+def test_bad_destination_before_probes(probe, rehearsal, lab, case, monkeypatch):
+    args, report, _ = rehearsal
+    admin, _, endpoint, audit = lab
+    if case == "exists":
+        report.parent.mkdir()
+    else:
+        target = {
+            "admin": admin,
+            "audit": audit,
+            "socket": endpoint,
+            "checkout": probe.ROOT / "unused",
+        }[case]
+        if case != "checkout":
+            target.rmdir()
+        args[-1] = str(target)
+    monkeypatch.setattr(probe, "checkout_matches", lambda *_: pytest.fail("probes ran"))
+    assert probe.main(args) == 1
+    if case != "exists":
+        assert not Path(args[-1]).exists()
+
+
+def test_nonprintable_interfaces(probe, rehearsal, monkeypatch):
+    args, report, verify = rehearsal
+    monkeypatch.setattr(probe.socket, "if_nameindex", lambda: [(1, "lo"), (2, "eth\x1b")])
+    assert probe.main(args) == 1
+    record = json.loads(report.read_bytes())
+    assert record["observed"]["interfaces"] == ["lo", "<redacted>"]
+    assert verify() == 4
+    record["observed"]["interfaces"][1] = "eth\x1b"
+    report.write_text(json.dumps(record))
+    assert verify() == 1
+
+
+def test_replacement_rejected_against_original_pin(probe, rehearsal, monkeypatch):
+    args, report, verify = rehearsal
+    monkeypatch.setattr(probe, "local_socket", lambda: False)
+    assert probe.main(args) == 1
+    trusted = hashlib.sha256(report.read_bytes()).hexdigest()
+    assert verify(trusted) == 4
+    record = json.loads(report.read_bytes())
+    record["checks"]["peer"] = True
+    record["exit_code"] = 0
+    report.write_text(json.dumps(record))
+    assert verify(trusted) == 1
