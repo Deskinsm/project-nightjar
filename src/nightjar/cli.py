@@ -38,7 +38,7 @@ def print_decision(
     decision: PolicyDecision,
 ) -> None:
     print(f"Mission: {mission.mission_id}")
-    print(f"Description: {mission.description}")
+    print(f"Description: {json.dumps(mission.description, ensure_ascii=True)}")
     print(f"Policy decision: {'APPROVED' if decision.approved else 'REJECTED'}")
 
     for reason in decision.reasons:
