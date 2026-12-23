@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from nightjar import cli, supervised_run
 from nightjar import mavsdk_executor as mav
 from nightjar.approval import ApprovalError, build_approval_payload, sign_approval
-from nightjar.audit_chain import verify_audit
+from nightjar.audit_chain import MAX_LINE, verify_audit
 from nightjar.key_registry import OfflineRegistry, fingerprint
 from nightjar.policy import PolicyLimits
 from nightjar.registry_approval import EnvelopeV2, PayloadV2
@@ -122,6 +122,39 @@ def test_simulation_socket(c, capsys):
         job.result(timeout=5)
     assert "No PX4 connection" in capsys.readouterr().out
     assert c.host.handoffs == 2 and c.model.phase == "ground"
+
+
+@pytest.mark.parametrize("transport", ["direct", "socket"])
+def test_oversized_audit_tail_returns_execution_failure(c, transport):
+    c.log.parent.mkdir(parents=True, exist_ok=True)
+    damaged = b"x" * (MAX_LINE + 1)
+    c.log.write_bytes(damaged)
+
+    if transport == "socket":
+        with supervised_run.listener(c.host, c.session) as serve, ThreadPoolExecutor(1) as pool:
+            job = pool.submit(serve)
+            code = supervised_run.submit(c.proposal, c.data, simulation=True)
+            job.result(timeout=5)
+    else:
+        code = run(c)
+
+    assert code == 5
+    assert count(c) == 1
+    assert c.host.handoffs == 0 and c.model.phase == "ground"
+    assert c.log.read_bytes() == damaged
+
+    assert run(c) == 4 and reason(c) == "approval_replay"
+    assert count(c) == 1 and c.host.handoffs == 0
+    assert c.log.read_bytes() == damaged
+
+
+def test_unexpected_simulation_value_error_still_propagates(c, monkeypatch):
+    def unexpected():
+        raise ValueError("unexpected model failure")
+
+    monkeypatch.setattr(mav, "Simulation", unexpected)
+    with pytest.raises(ValueError, match="unexpected model failure"):
+        run(c)
 
 
 def test_completed_and_replay(c):
