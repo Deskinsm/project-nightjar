@@ -16,6 +16,7 @@ from nightjar.audit import (
     write_audit_record_best_effort,
     write_rejection_best_effort,
 )
+from nightjar.audit_chain import AuditSizeError
 from nightjar.executor import ExecutionResult
 from nightjar.home import (
     FRAME_ID,
@@ -96,7 +97,7 @@ class SimulationHost(AdmissionHost):
             return deny(Rejection.HOME_UNAVAILABLE)
         except HomeMismatchError:
             return deny(Rejection.HOME_MISMATCH)
-        except (OSError, MavsdkExecutorError, asyncio.TimeoutError):
+        except (OSError, AuditSizeError, MavsdkExecutorError, asyncio.TimeoutError):
             return 5
         return 0
 

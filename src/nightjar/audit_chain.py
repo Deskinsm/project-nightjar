@@ -16,11 +16,15 @@ FORMAT = "nightjar-audit-v1"
 MAX_LINE = 1024 * 1024  # Bound tail inspection and offline reads of untrusted files.
 
 
+class AuditSizeError(ValueError):
+    """An append would exceed the audit line limit or extend an oversized tail."""
+
+
 def encode_record(record: dict[str, Any], previous: str) -> bytes:
     body = {**record, "chain_version": FORMAT, "previous_sha256": previous}
     line = json.dumps({**body, "record_sha256": sha256_hex(body)}, sort_keys=True, allow_nan=False)
     if len(line) + 1 > MAX_LINE:
-        raise ValueError("audit record too large")
+        raise AuditSizeError("audit record too large")
     return line.encode("ascii") + b"\n"
 
 
@@ -35,7 +39,7 @@ def tail_link(handle: BinaryIO) -> tuple[str, bytes]:
     pos = end - 1
     while pos:
         if end - pos > MAX_LINE:
-            raise ValueError("audit tail too large")
+            raise AuditSizeError("audit tail too large")
         start = max(0, pos - 8192)
         handle.seek(start)
         offset = handle.read(pos - start).rfind(b"\n")
@@ -44,7 +48,7 @@ def tail_link(handle: BinaryIO) -> tuple[str, bytes]:
             break
         pos = start
     if end - pos + len(separator) > MAX_LINE:
-        raise ValueError("audit tail too large")
+        raise AuditSizeError("audit tail too large")
     handle.seek(pos)
     digest = hashlib.sha256()
     while block := handle.read(8192):
