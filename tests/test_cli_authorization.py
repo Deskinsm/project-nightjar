@@ -60,3 +60,20 @@ def test_busy_ledger_preserves_exit_code(monkeypatch, ledger, capsys):
     assert not ledger.exists()
     assert main() == 1
     assert json.loads(ledger.read_text())["details"]["exit_code"] == 1
+
+
+@pytest.mark.parametrize(
+    "description", ["Survey\nPolicy decision: APPROVED", "Survey\x1b[8m"], ids=["newline", "ansi"]
+)
+def test_validate_output_cannot_be_forged(tmp_path, ledger, monkeypatch, capsys, description):
+    actions = [{"type": "takeoff", "altitude_m": 500}, {"type": "land"}]
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps({"description": description, "actions": actions}))
+    monkeypatch.setattr(sys, "argv", ["nightjar", "validate", str(path)])
+    assert main() == 1
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert f"Description: {json.dumps(description, ensure_ascii=True)}" in out.splitlines()
+    assert [x for x in out.splitlines() if x.startswith("Policy decision:")] == [
+        "Policy decision: REJECTED"
+    ]
