@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+from pydantic import ValidationError
+
 from nightjar.models import Mission
 
 
@@ -18,10 +20,11 @@ def parse_planner_output(raw_output: str) -> Mission:
 
     try:
         payload = json.loads(raw_output)
-    except json.JSONDecodeError as exc:
-        raise PlannerError(f"Planner output is not valid JSON: {exc}") from exc
+    except (ValueError, RecursionError) as exc:
+        # ValueError covers JSON syntax, invalid UTF-8 and integer conversion limits.
+        raise PlannerError(f"Planner output could not be decoded as JSON: {exc}") from exc
 
     try:
         return Mission.model_validate(payload)
-    except Exception as exc:
+    except ValidationError as exc:
         raise PlannerError(f"Planner output violates the mission schema: {exc}") from exc
