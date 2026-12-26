@@ -5,10 +5,10 @@ import json
 import socket
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -127,7 +127,7 @@ def test_serve_has_no_configurable_host_and_binds_loopback(monkeypatch) -> None:
         def server_close(self) -> None:
             captured["closed"] = True
 
-    monkeypatch.setattr(service, "ThreadingHTTPServer", FakeServer)
+    monkeypatch.setattr(service, "ValidationServer", FakeServer)
     service.serve(port=8787)
 
     assert captured["address"] == (LOOPBACK_HOST, 8787)
@@ -217,7 +217,7 @@ def test_custom_limits_change_the_policy_hash() -> None:
 
 @pytest.fixture
 def live_service():
-    httpd = ThreadingHTTPServer((LOOPBACK_HOST, 0), ValidationRequestHandler)
+    httpd = service.ValidationServer((LOOPBACK_HOST, 0), ValidationRequestHandler)
     # A short poll keeps shutdown from dominating the framing matrix.
     thread = threading.Thread(target=httpd.serve_forever, args=(0.01,), daemon=True)
     thread.start()
@@ -538,3 +538,193 @@ def test_legacy_version_cannot_keep_the_connection(live_service: str) -> None:
 def test_unsupported_method_closes_the_connection(live_service: str) -> None:
     ((status, connection, _),) = _exchange(live_service, _sized("PUT", "/x", SMUGGLED) + FOLLOW_UP)
     assert (status, connection) == (501, "close")
+
+
+# --- Resource limits ------------------------------------------------------
+
+STALLS = {
+    "silent": b"",
+    "request-line": b"POST /v1/miss",
+    "headers": b"POST /unknown HTTP/1.1\r\nHost: x\r\nContent-Le",
+    "body": _raw("POST", VALIDATE_PATH, ["Content-Length: 100"], b"{"),
+}
+
+
+def _connect(base_url: str) -> socket.socket:
+    parsed = urllib.parse.urlsplit(base_url)
+    return socket.create_connection((parsed.hostname, parsed.port), timeout=5)
+
+
+def _closed_without_response(client: socket.socket) -> bool:
+    try:
+        return client.recv(1) == b""
+    except ConnectionError:  # Closing with unread bytes can reset the connection.
+        return True
+
+
+def _round_trip(client: socket.socket) -> bool:
+    """Complete one request and leave the connection open. False if it was refused."""
+    try:
+        client.sendall(_sized("POST", VALIDATE_PATH, VALID_BODY))
+        response = http.client.HTTPResponse(client)
+        response.begin()
+        return response.status == 200 and json.loads(response.read())["approved"] is True
+    except (ConnectionError, http.client.BadStatusLine):
+        return False
+
+
+def _hold_connections(base_url: str, count: int) -> list[socket.socket]:
+    """Open connections that each occupy a worker. Wait for earlier workers to finish."""
+    held = []
+    give_up = time.monotonic() + 5
+    while len(held) < count:
+        client = _connect(base_url)
+        if _round_trip(client):
+            held.append(client)
+            continue
+        client.close()
+        assert time.monotonic() < give_up, f"only {len(held)} of {count} slots available"
+        time.sleep(0.01)
+    return held
+
+
+def test_approved_resource_limits() -> None:
+    assert service.REQUEST_DEADLINE_SECONDS == 10
+    assert service.MAX_CONNECTIONS == 16
+    assert MAX_REQUEST_BYTES == 64 * 1024
+
+
+@pytest.mark.parametrize("reused", [False, True], ids=["first", "keep-alive"])
+@pytest.mark.parametrize("partial", STALLS.values(), ids=STALLS)
+def test_stalled_request_is_closed(monkeypatch, live_service, partial: bytes, reused: bool) -> None:
+    monkeypatch.setattr(service, "REQUEST_DEADLINE_SECONDS", 0.4)
+    with _connect(live_service) as client:
+        if reused:
+            assert _round_trip(client)
+        started = time.monotonic()
+        client.sendall(partial)
+        assert _closed_without_response(client)
+        assert 0.2 < time.monotonic() - started < 3
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        b"GET /",
+        b"GET / HTTP/1.1\r\nX: ",
+        _raw("POST", VALIDATE_PATH, [f"Content-Length: {MAX_REQUEST_BYTES}"]),
+    ],
+    ids=["request-line", "headers", "body"],
+)
+def test_partial_progress_does_not_extend_the_deadline(
+    monkeypatch, live_service: str, opening: bytes
+) -> None:
+    monkeypatch.setattr(service, "REQUEST_DEADLINE_SECONDS", 0.6)
+    with _connect(live_service) as client:
+        client.settimeout(0.05)  # Paces one byte per wait, far inside the deadline.
+        started = time.monotonic()
+        client.sendall(opening)
+        while time.monotonic() - started < 5:
+            try:
+                client.sendall(b"x")
+                assert client.recv(1) == b""
+                break
+            except TimeoutError:
+                continue
+            except ConnectionError:
+                break
+        assert 0.4 < time.monotonic() - started < 4
+
+
+def test_each_request_gets_a_new_deadline(monkeypatch, live_service: str) -> None:
+    monkeypatch.setattr(service, "REQUEST_DEADLINE_SECONDS", 1.5)
+    with _connect(live_service) as client:
+        started = time.monotonic()
+        for _ in range(4):
+            assert _round_trip(client)
+            time.sleep(0.5)
+        assert time.monotonic() - started > 1.5
+        assert _round_trip(client)
+
+
+def test_unread_response_is_bounded(monkeypatch) -> None:
+    monkeypatch.setattr(service, "REQUEST_DEADLINE_SECONDS", 0.2)
+    server, client = socket.socketpair()
+    with server, client:
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            service._DeadlineSocket(server).write(b"x" * 50_000_000)
+        assert 0.2 < time.monotonic() - started < 3
+
+
+def test_connection_cap_refuses_before_creating_a_worker(monkeypatch, live_service: str) -> None:
+    workers = []
+    original = service.ValidationServer.process_request_thread
+
+    def record(self, request, client_address):
+        workers.append(client_address)
+        original(self, request, client_address)
+
+    monkeypatch.setattr(service.ValidationServer, "process_request_thread", record)
+    held = _hold_connections(live_service, service.MAX_CONNECTIONS)
+    try:
+        for _ in range(3):
+            with _connect(live_service) as extra:
+                assert _closed_without_response(extra)
+        assert len(workers) == service.MAX_CONNECTIONS
+        # Connections already admitted keep working at the cap.
+        assert all(_round_trip(client) for client in held)
+
+        held.pop().close()
+        held += _hold_connections(live_service, 1)
+    finally:
+        for client in held:
+            client.close()
+
+
+@pytest.mark.parametrize("ending", ["completed", "disconnected", "timeout", "exception", "thread"])
+def test_capacity_recovers_after_every_ending(monkeypatch, ending: str) -> None:
+    monkeypatch.setattr(service, "MAX_CONNECTIONS", 2)
+    httpd = service.ValidationServer((LOOPBACK_HOST, 0), ValidationRequestHandler)
+    accept = threading.Thread(target=httpd.serve_forever, args=(0.01,), daemon=True)
+    accept.start()
+    url = f"http://{LOOPBACK_HOST}:{httpd.server_address[1]}"
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("unexpected")
+
+    # Each round fills every slot, so one leaked slot fails the next round.
+    held = []
+    try:
+        for _ in range(3):
+            if ending == "thread":
+                with monkeypatch.context() as patch:
+                    patch.setattr(threading.Thread, "start", fail)
+                    for _ in range(3):
+                        with _connect(url) as client:
+                            assert _closed_without_response(client)
+                continue
+
+            with monkeypatch.context() as patch:
+                if ending == "timeout":
+                    patch.setattr(service, "REQUEST_DEADLINE_SECONDS", 0.2)
+                held = _hold_connections(url, 2)
+                if ending == "exception":
+                    patch.setattr(service, "validate_mission_payload", fail)
+                for client in held:
+                    if ending == "completed":
+                        client.sendall(FOLLOW_UP)
+                        assert client.recv(12) == b"HTTP/1.1 200"
+                    elif ending == "disconnected":
+                        client.sendall(STALLS["body"])
+                    else:
+                        client.sendall(STALLS["body"] if ending == "timeout" else FOLLOW_UP)
+                        assert _closed_without_response(client)
+                    client.close()
+        held = _hold_connections(url, 2)
+    finally:
+        for client in held:
+            client.close()
+        httpd.shutdown()
+        httpd.server_close()
+        accept.join(timeout=5)

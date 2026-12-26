@@ -13,7 +13,11 @@ until the prototype leaves USB.
 
 from __future__ import annotations
 
+import io
 import json
+import socket
+import threading
+import time
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -27,6 +31,8 @@ from nightjar.security import mission_sha256, policy_sha256
 SERVICE_VERSION = "0.1.0-phase0"
 VALIDATE_PATH = "/v1/missions/validate"
 MAX_REQUEST_BYTES = 64 * 1024
+MAX_CONNECTIONS = 16
+REQUEST_DEADLINE_SECONDS = 10.0
 LOOPBACK_HOST = "127.0.0.1"
 DEFAULT_PORT = 8787
 
@@ -87,11 +93,62 @@ def validate_mission_payload(
     }
 
 
+class _DeadlineSocket(io.RawIOBase):
+    """Bound socket I/O by one absolute deadline per request.
+
+    A plain socket timeout restarts on every received byte, so a client could
+    trickle a request forever. Each operation here gets only the time left.
+    """
+
+    def __init__(self, connection: socket.socket) -> None:
+        self._connection = connection
+        self.start_request()
+
+    def start_request(self) -> None:
+        """Start the clock. Idle time before the next request counts against it."""
+        self._receive_by = time.monotonic() + REQUEST_DEADLINE_SECONDS
+        # A client that never reads its response must not hold the worker either.
+        self._respond_by = self._receive_by + REQUEST_DEADLINE_SECONDS
+
+    def _limit(self, deadline: float) -> None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Request deadline exceeded")
+        self._connection.settimeout(remaining)
+
+    def readable(self) -> bool:
+        return True
+
+    def writable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        self._limit(self._receive_by)
+        return self._connection.recv_into(buffer)
+
+    def write(self, data: Any) -> int:
+        self._limit(self._respond_by)
+        self._connection.sendall(data)
+        return len(data)
+
+
 class ValidationRequestHandler(BaseHTTPRequestHandler):
     """Serves exactly one route. Everything else fails closed."""
 
     server_version = f"nightjar-validate/{SERVICE_VERSION}"
     protocol_version = "HTTP/1.1"
+
+    def setup(self) -> None:
+        # Replaces the inherited streams, which have no overall deadline.
+        self.connection = self.request
+        self._stream = _DeadlineSocket(self.connection)
+        self.rfile = io.BufferedReader(self._stream)
+        self.wfile = self._stream
+
+    def handle_one_request(self) -> None:
+        # The base class closes the connection without a response on TimeoutError.
+        self._stream.start_request()
+        super().handle_one_request()
 
     def _respond(self, status: int, body: dict[str, Any]) -> None:
         encoded = json.dumps(body).encode("utf-8")
@@ -235,6 +292,32 @@ class ValidationRequestHandler(BaseHTTPRequestHandler):
         return
 
 
+class ValidationServer(ThreadingHTTPServer):
+    """Refuse connections above the cap before creating a worker thread."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        # Runs on the accept loop, so refuse without waiting or responding.
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            # The worker never started, so it cannot release the slot.
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
 def serve(port: int = DEFAULT_PORT) -> None:
     """Run the Phase 0 service on IPv4 loopback only.
 
@@ -242,7 +325,7 @@ def serve(port: int = DEFAULT_PORT) -> None:
     requires a code change and review rather than a command-line or API option.
     """
 
-    httpd = ThreadingHTTPServer((LOOPBACK_HOST, port), ValidationRequestHandler)
+    httpd = ValidationServer((LOOPBACK_HOST, port), ValidationRequestHandler)
     actual_port = int(httpd.server_address[1])
     print(
         "Nightjar validation service (read-only) on "
