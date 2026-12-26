@@ -473,3 +473,10 @@ def test_lost_ack_and_failed_recovery_cannot_claim_completion(c, monkeypatch):
     assert details["error"] == "Lost acknowledgement"
     assert details["recovery_status"] == "failed"
     assert details["recovery_error_type"] == "TimeoutError"
+
+
+def test_simulation_rejects_extreme_holds_before_reservation(c, huge_holds):
+    assert c.host.run(c.session, json.dumps(huge_holds).encode(), c.data) == 2
+    assert reason(c) == "mission_load_error"
+    assert count(c) == 0 and c.host.handoffs == 0
+    assert c.model.phase == "ground"

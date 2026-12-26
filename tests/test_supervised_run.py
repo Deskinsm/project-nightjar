@@ -424,3 +424,9 @@ def test_portable_peer_identity(monkeypatch):
     assert runtime._same_account(SimpleNamespace(getpeereid=lambda: (1000, 10)))
     assert not runtime._same_account(SimpleNamespace(getpeereid=lambda: (999, 10)))
     assert runtime._same_account(SimpleNamespace())
+
+
+def test_dry_run_rejects_extreme_holds_before_reservation(ctx, huge_holds):
+    assert ctx.host.run(ctx.session, json.dumps(huge_holds).encode(), ctx.data) == 2
+    assert reason(ctx) == "mission_load_error"
+    assert not rows(ctx) and ctx.host.handoffs == 0

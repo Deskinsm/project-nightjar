@@ -32,7 +32,8 @@ class TakeoffAction(StrictModel):
 
 class HoldAction(StrictModel):
     type: Literal[ActionType.HOLD]
-    duration_seconds: int = Field(gt=0)
+    # Bound input before policy aggregates durations and formats rejection reasons.
+    duration_seconds: int = Field(gt=0, le=86_400)
 
 
 class GotoAction(StrictModel):
