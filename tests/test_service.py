@@ -350,3 +350,40 @@ def test_http_decoder_limits_preserve_connection(live_service: str, raw: bytes) 
         assert json.loads(follow_up.read())["approved"] is True
     finally:
         connection.close()
+
+
+def test_http_extreme_holds_are_schema_errors(live_service, huge_holds):
+    status, body = _post(live_service, VALIDATE_PATH, {"mission": huge_holds})
+    assert status == 422 and body["error"] == "schema"
+    assert body["authorization"] == AUTHORIZATION_STATUS
+    assert body["execution"] == EXECUTION_STATUS
+
+
+@pytest.mark.parametrize(
+    "duration, status, approved",
+    [
+        (0, 422, None),
+        (1, 200, True),
+        (60, 200, True),
+        (61, 200, False),
+        (86_400, 200, False),
+        (86_401, 422, None),
+    ],
+)
+def test_hold_duration_schema_and_policy_boundaries(duration, status, approved):
+    mission = {
+        "description": "Single hold",
+        "actions": [
+            {"type": "takeoff", "altitude_m": 5},
+            {"type": "hold", "duration_seconds": duration},
+            {"type": "land"},
+        ],
+    }
+    actual, body = validate_mission_payload({"mission": mission})
+    assert actual == status
+    if status == 422:
+        assert body["error"] == "schema"
+    else:
+        assert body["approved"] is approved
+        if not approved:
+            assert any("duration" in reason for reason in body["reasons"])

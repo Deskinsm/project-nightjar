@@ -77,3 +77,11 @@ def test_validate_output_cannot_be_forged(tmp_path, ledger, monkeypatch, capsys,
     assert [x for x in out.splitlines() if x.startswith("Policy decision:")] == [
         "Policy decision: REJECTED"
     ]
+
+
+def test_validate_rejects_extreme_holds(huge_holds, tmp_path, ledger, monkeypatch):
+    path = tmp_path / "holds.json"
+    path.write_text(json.dumps(huge_holds))
+    monkeypatch.setattr(sys, "argv", ["nightjar", "validate", str(path)])
+    assert main() == 2
+    assert json.loads(ledger.read_text())["details"]["reason_code"] == "mission_load_error"
