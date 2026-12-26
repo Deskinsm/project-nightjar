@@ -30,7 +30,8 @@ def test_valid_output_becomes_a_mission() -> None:
     [
         ("{not json", json.JSONDecodeError),
         ("", json.JSONDecodeError),
-        ("[" * 100_000, RecursionError),
+        # The nesting limit varies by Python build. Below it, the schema refuses.
+        ("[" * 100_000 + "]" * 100_000, (RecursionError, ValidationError)),
         # With a relaxed Python digit limit the integer reaches schema validation,
         # whose ValidationError is also a ValueError.
         ("9" * 5_000, ValueError),
@@ -43,6 +44,19 @@ def test_decoding_failures_are_planner_errors(raw, cause) -> None:
         parse_planner_output(raw)
 
     assert isinstance(caught.value.__cause__, cause)
+
+
+def test_recursion_limit_is_a_planner_error_on_every_build(monkeypatch) -> None:
+    limit = RecursionError("maximum recursion depth exceeded")
+
+    def fail(raw):
+        raise limit
+
+    monkeypatch.setattr("nightjar.planner.json.loads", fail)
+    with pytest.raises(PlannerError) as caught:
+        parse_planner_output("[]")
+
+    assert caught.value.__cause__ is limit
 
 
 @pytest.mark.parametrize(
