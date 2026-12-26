@@ -164,15 +164,17 @@ class ValidationRequestHandler(BaseHTTPRequestHandler):
             )
             return
 
+        raw = self.rfile.read(length)
         try:
-            payload = json.loads(self.rfile.read(length).decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            payload = json.loads(raw.decode("utf-8"))
+        except (ValueError, RecursionError):
+            # ValueError covers invalid UTF-8, JSON syntax and integer conversion limits.
             self._respond(
                 400,
                 {
                     "service_version": SERVICE_VERSION,
                     "error": "json",
-                    "reasons": [f"Request body is not valid JSON: {exc}"],
+                    "reasons": ["Request body could not be decoded as JSON."],
                     "authorization": AUTHORIZATION_STATUS,
                     "execution": EXECUTION_STATUS,
                 },
