@@ -110,16 +110,53 @@ class ValidationRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(encoded)
 
+    def _read_body(self) -> tuple[bytes | None, int]:
+        """Read one bounded body as (body, 0), or refuse it as (None, status).
+
+        Every handler calls this before responding. Unread body bytes would be
+        parsed as the next request, so a refused body also closes the connection.
+        """
+        closing, self.close_connection = self.close_connection, True
+        if self.request_version == "HTTP/0.9":
+            return b"", 0  # No body framing exists, so never reuse the connection.
+
+        # The parser stops at a malformed line and leaves the rest, possibly
+        # including the framing headers, as the payload of the header block.
+        malformed = bool(self.headers.get_payload())
+        lengths = self.headers.get_all("Content-Length", ["0"])
+        if malformed or "Transfer-Encoding" in self.headers or len(lengths) != 1:
+            return None, 400
+
+        # int() alone also accepts signs, underscores and non-ASCII digits.
+        declared = lengths[0].strip(" \t")
+        try:
+            length = int(declared) if declared.isascii() and declared.isdigit() else -1
+        except ValueError:  # Python's integer digit limit.
+            length = -1
+        if length < 0 or length > MAX_REQUEST_BYTES:
+            return None, 413
+
+        body = self.rfile.read(length)
+        if len(body) != length:
+            return None, 400
+
+        self.close_connection = closing
+        return body, 0
+
     def do_OPTIONS(self) -> None:
+        self._read_body()
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", "0")
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
 
     def do_GET(self) -> None:
+        self._read_body()
         self._respond(
             405,
             {
@@ -132,6 +169,8 @@ class ValidationRequestHandler(BaseHTTPRequestHandler):
         )
 
     def do_POST(self) -> None:
+        raw, refusal = self._read_body()
+
         if self.path != VALIDATE_PATH:
             self._respond(
                 404,
@@ -145,13 +184,7 @@ class ValidationRequestHandler(BaseHTTPRequestHandler):
             )
             return
 
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            length = -1
-
-        if length < 0 or length > MAX_REQUEST_BYTES:
-            self.close_connection = True
+        if refusal == 413:
             self._respond(
                 413,
                 {
@@ -164,7 +197,19 @@ class ValidationRequestHandler(BaseHTTPRequestHandler):
             )
             return
 
-        raw = self.rfile.read(length)
+        if raw is None:
+            self._respond(
+                400,
+                {
+                    "service_version": SERVICE_VERSION,
+                    "error": "framing",
+                    "reasons": ["Request body must be complete, with one Content-Length."],
+                    "authorization": AUTHORIZATION_STATUS,
+                    "execution": EXECUTION_STATUS,
+                },
+            )
+            return
+
         try:
             payload = json.loads(raw.decode("utf-8"))
         except (ValueError, RecursionError):

@@ -2,6 +2,7 @@ import ast
 import http.client
 import inspect
 import json
+import socket
 import sys
 import threading
 import urllib.error
@@ -217,7 +218,8 @@ def test_custom_limits_change_the_policy_hash() -> None:
 @pytest.fixture
 def live_service():
     httpd = ThreadingHTTPServer((LOOPBACK_HOST, 0), ValidationRequestHandler)
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    # A short poll keeps shutdown from dominating the framing matrix.
+    thread = threading.Thread(target=httpd.serve_forever, args=(0.01,), daemon=True)
     thread.start()
 
     yield f"http://{LOOPBACK_HOST}:{httpd.server_address[1]}"
@@ -387,3 +389,134 @@ def test_hold_duration_schema_and_policy_boundaries(duration, status, approved):
         assert body["approved"] is approved
         if not approved:
             assert any("duration" in reason for reason in body["reasons"])
+
+
+# --- Request framing ------------------------------------------------------
+
+VALID_BODY = json.dumps({"mission": SAFE_MISSION}).encode()
+# Answered with its own 405 if any body bytes are ever parsed as a request.
+SMUGGLED = b"GET /smuggled HTTP/1.1\r\nHost: x\r\n\r\n"
+
+
+def _raw(method: str, path: str, headers: list[str], body: bytes = b"") -> bytes:
+    head = "\r\n".join([f"{method} {path} HTTP/1.1", "Host: x", *headers, "", ""])
+    return head.encode("iso-8859-1") + body
+
+
+def _sized(method: str, path: str, body: bytes, *headers: str) -> bytes:
+    return _raw(method, path, [f"Content-Length: {len(body)}", *headers], body)
+
+
+def _exchange(base_url: str, sent: bytes, *, half_close: bool = False) -> list[tuple]:
+    """Send raw bytes on one connection. Return each (status, close header, body) until EOF."""
+    parsed = urllib.parse.urlsplit(base_url)
+    responses = []
+    with socket.create_connection((parsed.hostname, parsed.port), timeout=5) as client:
+        client.sendall(sent)
+        if half_close:
+            client.shutdown(socket.SHUT_WR)
+        with client.makefile("rb") as stream:
+            while line := stream.readline():
+                status = int(line.split()[1])
+                headers = http.client.parse_headers(stream)
+                body = stream.read(int(headers["Content-Length"]))
+                responses.append((status, headers["Connection"], body))
+    return responses
+
+
+FOLLOW_UP = _sized("POST", VALIDATE_PATH, VALID_BODY, "Connection: close")
+
+
+@pytest.mark.parametrize(
+    "method, path, status",
+    [
+        ("POST", "/v1/missions/execute", 404),
+        ("GET", VALIDATE_PATH, 405),
+        ("OPTIONS", VALIDATE_PATH, 204),
+    ],
+)
+@pytest.mark.parametrize("body", [b"", SMUGGLED, b"x" * MAX_REQUEST_BYTES], ids=len)
+def test_framed_body_is_consumed_and_connection_reused(
+    live_service: str, method: str, path: str, status: int, body: bytes
+) -> None:
+    first, second = _exchange(live_service, _sized(method, path, body) + FOLLOW_UP)
+
+    assert first[:2] == (status, None)
+    assert second[:2] == (200, "close")
+    assert json.loads(second[2])["approved"] is True
+
+
+BAD_FRAMING = {
+    "chunked": (["Transfer-Encoding: chunked"], 400),
+    "chunked-and-length": (["Transfer-Encoding: chunked", "Content-Length: 2"], 400),
+    "conflicting-lengths": (["Content-Length: 2", f"Content-Length: {len(SMUGGLED) + 2}"], 400),
+    "repeated-length": (["Content-Length: 2", "Content-Length: 2"], 400),
+    "malformed-header": (["Not a header", "Content-Length: 2"], 400),
+    "space-before-colon": (["Content-Length : 2"], 400),
+    "stray-carriage-return": (["X: a\r", "Content-Length: 2"], 400),
+    "negative": (["Content-Length: -1"], 413),
+    "signed": (["Content-Length: +2"], 413),
+    "underscore": (["Content-Length: 0_2"], 413),
+    "non-ascii-digit": (["Content-Length: \xb2"], 413),
+    "empty": (["Content-Length: "], 413),
+    "list": (["Content-Length: 2, 2"], 413),
+    "oversized": ([f"Content-Length: {MAX_REQUEST_BYTES + 1}"], 413),
+    "digit-limit": (["Content-Length: " + "9" * 5_000], 413),
+}
+
+
+@pytest.mark.parametrize("headers, status", BAD_FRAMING.values(), ids=BAD_FRAMING)
+@pytest.mark.parametrize(
+    "method, path, fixed_status",
+    [
+        ("POST", VALIDATE_PATH, None),
+        ("POST", "/v1/missions/execute", 404),
+        ("GET", VALIDATE_PATH, 405),
+        ("OPTIONS", VALIDATE_PATH, 204),
+    ],
+)
+def test_unsafe_framing_closes_the_connection(
+    live_service: str, method: str, path: str, fixed_status: int | None, headers: list, status: int
+) -> None:
+    request = _raw(method, path, headers, b"{}" + SMUGGLED)
+    ((actual, connection, body),) = _exchange(live_service, request + FOLLOW_UP)
+
+    assert (actual, connection) == (fixed_status or status, "close")
+    if fixed_status is None:
+        body = json.loads(body)
+        assert body["error"] == ("framing" if status == 400 else "size")
+        assert body["authorization"] == AUTHORIZATION_STATUS
+        assert body["execution"] == EXECUTION_STATUS
+        assert "approved" not in body
+
+
+def test_truncated_body_is_not_validated(live_service: str) -> None:
+    """A complete mission inside an incomplete body must not receive a verdict."""
+    request = _raw("POST", VALIDATE_PATH, ["Content-Length: 5000"], VALID_BODY)
+    ((status, connection, body),) = _exchange(live_service, request, half_close=True)
+
+    assert (status, connection) == (400, "close")
+    assert json.loads(body)["error"] == "framing"
+
+
+def test_client_requested_close_is_preserved(live_service: str) -> None:
+    ((status, connection, _),) = _exchange(live_service, FOLLOW_UP + FOLLOW_UP)
+    assert (status, connection) == (200, "close")
+
+
+def test_legacy_version_cannot_keep_the_connection(live_service: str) -> None:
+    request = _sized("POST", "/unknown", SMUGGLED, "Connection: keep-alive")
+    request = request.replace(b"HTTP/1.1", b"HTTP/0.9", 1)
+    parsed = urllib.parse.urlsplit(live_service)
+    with socket.create_connection((parsed.hostname, parsed.port), timeout=5) as client:
+        client.sendall(request)
+        with client.makefile("rb") as stream:
+            received = stream.read()
+
+    # HTTP/0.9 responses have no status line. Exactly one JSON document arrives.
+    assert json.loads(received)["error"] == "route"
+
+
+def test_unsupported_method_closes_the_connection(live_service: str) -> None:
+    ((status, connection, _),) = _exchange(live_service, _sized("PUT", "/x", SMUGGLED) + FOLLOW_UP)
+    assert (status, connection) == (501, "close")
