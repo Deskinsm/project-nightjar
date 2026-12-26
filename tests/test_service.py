@@ -2,6 +2,7 @@ import ast
 import http.client
 import inspect
 import json
+import sys
 import threading
 import urllib.error
 import urllib.parse
@@ -313,5 +314,39 @@ def test_http_oversized_body_is_rejected(live_service: str) -> None:
         assert response.status == 413
         assert body["error"] == "size"
         assert response.getheader("Connection") == "close"
+    finally:
+        connection.close()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [b"[" * 60_000, b'{"mission":' + b"9" * 5_000 + b"}", b"\xff"],
+    ids=["nesting", "integer", "utf8"],
+)
+def test_http_decoder_limits_preserve_connection(live_service: str, raw: bytes) -> None:
+    connection = http.client.HTTPConnection(urllib.parse.urlsplit(live_service).netloc, timeout=5)
+    try:
+        connection.request("POST", VALIDATE_PATH, raw)
+        original = connection.sock
+        response = connection.getresponse()
+        body = json.loads(response.read())
+        # With a relaxed Python digit limit the integer reaches schema validation.
+        limit = getattr(sys, "get_int_max_str_digits", lambda: 0)()
+        if raw.startswith(b'{"mission":') and (limit == 0 or limit >= 5_000):
+            assert response.status == 422
+            assert body["error"] == "schema"
+        else:
+            assert response.status == 400
+            assert body["error"] == "json"
+            assert body["reasons"] == ["Request body could not be decoded as JSON."]
+        assert body["authorization"] == AUTHORIZATION_STATUS
+        assert body["execution"] == EXECUTION_STATUS
+        assert "approved" not in body
+
+        connection.request("POST", VALIDATE_PATH, json.dumps({"mission": SAFE_MISSION}))
+        assert connection.sock is original
+        follow_up = connection.getresponse()
+        assert follow_up.status == 200
+        assert json.loads(follow_up.read())["approved"] is True
     finally:
         connection.close()
