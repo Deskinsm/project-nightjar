@@ -419,7 +419,13 @@ def _exchange(base_url: str, sent: bytes, *, half_close: bool = False) -> list[t
             while line := stream.readline():
                 status = int(line.split()[1])
                 headers = http.client.parse_headers(stream)
-                body = stream.read(int(headers["Content-Length"]))
+                if status == 204:
+                    # A 204 has no body and must not declare a length.
+                    assert "Content-Length" not in headers
+                    assert "Transfer-Encoding" not in headers
+                    body = b""
+                else:
+                    body = stream.read(int(headers["Content-Length"]))
                 responses.append((status, headers["Connection"], body))
     return responses
 
@@ -446,57 +452,69 @@ def test_framed_body_is_consumed_and_connection_reused(
     assert json.loads(second[2])["approved"] is True
 
 
-BAD_FRAMING = {
+HANDLERS = [
+    ("POST", VALIDATE_PATH),
+    ("POST", "/v1/missions/execute"),
+    ("GET", VALIDATE_PATH),
+    ("OPTIONS", VALIDATE_PATH),
+]
+
+REFUSED_FRAMING = {
     "chunked": (["Transfer-Encoding: chunked"], 400),
     "chunked-and-length": (["Transfer-Encoding: chunked", "Content-Length: 2"], 400),
     "conflicting-lengths": (["Content-Length: 2", f"Content-Length: {len(SMUGGLED) + 2}"], 400),
     "repeated-length": (["Content-Length: 2", "Content-Length: 2"], 400),
+    # The parser leaves a payload and a defect, only a payload, or only a defect.
     "malformed-header": (["Not a header", "Content-Length: 2"], 400),
     "space-before-colon": (["Content-Length : 2"], 400),
     "stray-carriage-return": (["X: a\r", "Content-Length: 2"], 400),
-    "negative": (["Content-Length: -1"], 413),
-    "signed": (["Content-Length: +2"], 413),
-    "underscore": (["Content-Length: 0_2"], 413),
-    "non-ascii-digit": (["Content-Length: \xb2"], 413),
-    "empty": (["Content-Length: "], 413),
-    "list": (["Content-Length: 2, 2"], 413),
+    "empty-header-name": ([": x", "Content-Length: 2"], 400),
+    "multipart-without-boundary": (["Content-Type: multipart/x", "Content-Length: 2"], 400),
+    "negative": (["Content-Length: -1"], 400),
+    "signed": (["Content-Length: +2"], 400),
+    "underscore": (["Content-Length: 0_2"], 400),
+    "non-ascii-digit": (["Content-Length: \xb2"], 400),
+    "empty": (["Content-Length: "], 400),
+    "word": (["Content-Length: two"], 400),
+    "list": (["Content-Length: 2, 2"], 400),
     "oversized": ([f"Content-Length: {MAX_REQUEST_BYTES + 1}"], 413),
     "digit-limit": (["Content-Length: " + "9" * 5_000], 413),
 }
 
 
-@pytest.mark.parametrize("headers, status", BAD_FRAMING.values(), ids=BAD_FRAMING)
-@pytest.mark.parametrize(
-    "method, path, fixed_status",
-    [
-        ("POST", VALIDATE_PATH, None),
-        ("POST", "/v1/missions/execute", 404),
-        ("GET", VALIDATE_PATH, 405),
-        ("OPTIONS", VALIDATE_PATH, 204),
-    ],
-)
-def test_unsafe_framing_closes_the_connection(
-    live_service: str, method: str, path: str, fixed_status: int | None, headers: list, status: int
+def _assert_refused(response: tuple, status: int) -> None:
+    actual, connection, raw = response
+    body = json.loads(raw)
+    assert (actual, connection) == (status, "close")
+    assert body["error"] == {400: "framing", 413: "size"}[status]
+    assert body["authorization"] == AUTHORIZATION_STATUS
+    assert body["execution"] == EXECUTION_STATUS
+    assert "approved" not in body
+
+
+@pytest.mark.parametrize("headers, status", REFUSED_FRAMING.values(), ids=REFUSED_FRAMING)
+@pytest.mark.parametrize("method, path", HANDLERS)
+def test_refused_framing_precedes_every_handler(
+    live_service: str, method: str, path: str, headers: list[str], status: int
 ) -> None:
     request = _raw(method, path, headers, b"{}" + SMUGGLED)
-    ((actual, connection, body),) = _exchange(live_service, request + FOLLOW_UP)
-
-    assert (actual, connection) == (fixed_status or status, "close")
-    if fixed_status is None:
-        body = json.loads(body)
-        assert body["error"] == ("framing" if status == 400 else "size")
-        assert body["authorization"] == AUTHORIZATION_STATUS
-        assert body["execution"] == EXECUTION_STATUS
-        assert "approved" not in body
+    (response,) = _exchange(live_service, request + FOLLOW_UP)
+    _assert_refused(response, status)
 
 
-def test_truncated_body_is_not_validated(live_service: str) -> None:
+@pytest.mark.parametrize("method, path", HANDLERS)
+def test_folded_first_header_is_refused(live_service: str, method: str, path: str) -> None:
+    request = _sized(method, path, b"{}").replace(b"Host: x", b" folded", 1)
+    (response,) = _exchange(live_service, request + FOLLOW_UP)
+    _assert_refused(response, 400)
+
+
+@pytest.mark.parametrize("method, path", HANDLERS)
+def test_truncated_body_is_refused(live_service: str, method: str, path: str) -> None:
     """A complete mission inside an incomplete body must not receive a verdict."""
-    request = _raw("POST", VALIDATE_PATH, ["Content-Length: 5000"], VALID_BODY)
-    ((status, connection, body),) = _exchange(live_service, request, half_close=True)
-
-    assert (status, connection) == (400, "close")
-    assert json.loads(body)["error"] == "framing"
+    request = _raw(method, path, ["Content-Length: 5000"], VALID_BODY)
+    (response,) = _exchange(live_service, request, half_close=True)
+    _assert_refused(response, 400)
 
 
 def test_client_requested_close_is_preserved(live_service: str) -> None:

@@ -110,53 +110,77 @@ class ValidationRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(encoded)
 
-    def _read_body(self) -> tuple[bytes | None, int]:
-        """Read one bounded body as (body, 0), or refuse it as (None, status).
+    def _refuse_body(self, status: int, error: str, reason: str) -> None:
+        """Refuse unread or untrusted body bytes. The connection must not be reused."""
+        self.close_connection = True
+        self._respond(
+            status,
+            {
+                "service_version": SERVICE_VERSION,
+                "error": error,
+                "reasons": [reason],
+                "authorization": AUTHORIZATION_STATUS,
+                "execution": EXECUTION_STATUS,
+            },
+        )
 
-        Every handler calls this before responding. Unread body bytes would be
-        parsed as the next request, so a refused body also closes the connection.
+    def _read_body(self) -> bytes | None:
+        """Read one bounded body, or send a refusal and return None.
+
+        Every handler calls this before its own response. Unread body bytes
+        would otherwise be parsed as the next request on the connection.
         """
-        closing, self.close_connection = self.close_connection, True
         if self.request_version == "HTTP/0.9":
-            return b"", 0  # No body framing exists, so never reuse the connection.
+            # No body framing exists, so never reuse the connection.
+            self.close_connection = True
+            return b""
 
-        # The parser stops at a malformed line and leaves the rest, possibly
-        # including the framing headers, as the payload of the header block.
-        malformed = bool(self.headers.get_payload())
+        # Neither signal covers the other. The parser can drop a header and
+        # report only a defect, or stop early and leave only a payload.
+        malformed = bool(self.headers.defects or self.headers.get_payload())
         lengths = self.headers.get_all("Content-Length", ["0"])
-        if malformed or "Transfer-Encoding" in self.headers or len(lengths) != 1:
-            return None, 400
-
-        # int() alone also accepts signs, underscores and non-ASCII digits.
         declared = lengths[0].strip(" \t")
+        if (
+            malformed
+            or "Transfer-Encoding" in self.headers
+            or len(lengths) != 1
+            # int() alone also accepts signs, underscores and non-ASCII digits.
+            or not (declared.isascii() and declared.isdigit())
+        ):
+            self._refuse_body(400, "framing", "Request framing is malformed or unsupported.")
+            return None
+
         try:
-            length = int(declared) if declared.isascii() and declared.isdigit() else -1
-        except ValueError:  # Python's integer digit limit.
-            length = -1
-        if length < 0 or length > MAX_REQUEST_BYTES:
-            return None, 413
+            length = int(declared)
+        except ValueError:  # Valid digits beyond Python's integer digit limit.
+            length = MAX_REQUEST_BYTES + 1
+        if length > MAX_REQUEST_BYTES:
+            self._refuse_body(
+                413, "size", f"Request body must be at most {MAX_REQUEST_BYTES} bytes."
+            )
+            return None
 
         body = self.rfile.read(length)
         if len(body) != length:
-            return None, 400
-
-        self.close_connection = closing
-        return body, 0
+            self._refuse_body(400, "framing", "Request body ended before its declared length.")
+            return None
+        return body
 
     def do_OPTIONS(self) -> None:
-        self._read_body()
+        if self._read_body() is None:
+            return
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", "0")
         if self.close_connection:
             self.send_header("Connection", "close")
         self.end_headers()
 
     def do_GET(self) -> None:
-        self._read_body()
+        if self._read_body() is None:
+            return
         self._respond(
             405,
             {
@@ -169,7 +193,9 @@ class ValidationRequestHandler(BaseHTTPRequestHandler):
         )
 
     def do_POST(self) -> None:
-        raw, refusal = self._read_body()
+        raw = self._read_body()
+        if raw is None:
+            return
 
         if self.path != VALIDATE_PATH:
             self._respond(
@@ -178,32 +204,6 @@ class ValidationRequestHandler(BaseHTTPRequestHandler):
                     "service_version": SERVICE_VERSION,
                     "error": "route",
                     "reasons": [f"Unknown route. The only route is POST {VALIDATE_PATH}."],
-                    "authorization": AUTHORIZATION_STATUS,
-                    "execution": EXECUTION_STATUS,
-                },
-            )
-            return
-
-        if refusal == 413:
-            self._respond(
-                413,
-                {
-                    "service_version": SERVICE_VERSION,
-                    "error": "size",
-                    "reasons": [f"Request body must be 1 to {MAX_REQUEST_BYTES} bytes."],
-                    "authorization": AUTHORIZATION_STATUS,
-                    "execution": EXECUTION_STATUS,
-                },
-            )
-            return
-
-        if raw is None:
-            self._respond(
-                400,
-                {
-                    "service_version": SERVICE_VERSION,
-                    "error": "framing",
-                    "reasons": ["Request body must be complete, with one Content-Length."],
                     "authorization": AUTHORIZATION_STATUS,
                     "execution": EXECUTION_STATUS,
                 },

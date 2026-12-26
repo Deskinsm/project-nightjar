@@ -38,6 +38,10 @@ changes, review the diff and repeat the checks against the new revision.
   collect fresh success, replay rejection, interruption and recovery runs.
   Have an independent reviewer reconcile each simulator trace with host
   decisions, reservation deltas, logs and final state. Retain failed trials.
+- [ ] **Validation service resource limits.** Add a socket timeout and bound
+  concurrent connections, or record the accepted risk. A client that stalls
+  mid-request currently holds a thread. See T15 in the
+  [threat model](threat-model.md).
 - [ ] **Merged revision and publication.** Repeat the [checks below](#reproduce-the-model-evidence)
   and external checks on the final merged revision. Record CI links,
   dependency versions, skips and both transport results. Check the distribution
