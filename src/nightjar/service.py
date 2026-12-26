@@ -110,16 +110,77 @@ class ValidationRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(encoded)
 
+    def _refuse_body(self, status: int, error: str, reason: str) -> None:
+        """Refuse unread or untrusted body bytes. The connection must not be reused."""
+        self.close_connection = True
+        self._respond(
+            status,
+            {
+                "service_version": SERVICE_VERSION,
+                "error": error,
+                "reasons": [reason],
+                "authorization": AUTHORIZATION_STATUS,
+                "execution": EXECUTION_STATUS,
+            },
+        )
+
+    def _read_body(self) -> bytes | None:
+        """Read one bounded body, or send a refusal and return None.
+
+        Every handler calls this before its own response. Unread body bytes
+        would otherwise be parsed as the next request on the connection.
+        """
+        if self.request_version == "HTTP/0.9":
+            # No body framing exists, so never reuse the connection.
+            self.close_connection = True
+            return b""
+
+        # Neither signal covers the other. The parser can drop a header and
+        # report only a defect, or stop early and leave only a payload.
+        malformed = bool(self.headers.defects or self.headers.get_payload())
+        lengths = self.headers.get_all("Content-Length", ["0"])
+        declared = lengths[0].strip(" \t")
+        if (
+            malformed
+            or "Transfer-Encoding" in self.headers
+            or len(lengths) != 1
+            # int() alone also accepts signs, underscores and non-ASCII digits.
+            or not (declared.isascii() and declared.isdigit())
+        ):
+            self._refuse_body(400, "framing", "Request framing is malformed or unsupported.")
+            return None
+
+        try:
+            length = int(declared)
+        except ValueError:  # Valid digits beyond Python's integer digit limit.
+            length = MAX_REQUEST_BYTES + 1
+        if length > MAX_REQUEST_BYTES:
+            self._refuse_body(
+                413, "size", f"Request body must be at most {MAX_REQUEST_BYTES} bytes."
+            )
+            return None
+
+        body = self.rfile.read(length)
+        if len(body) != length:
+            self._refuse_body(400, "framing", "Request body ended before its declared length.")
+            return None
+        return body
+
     def do_OPTIONS(self) -> None:
+        if self._read_body() is None:
+            return
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", "0")
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
 
     def do_GET(self) -> None:
+        if self._read_body() is None:
+            return
         self._respond(
             405,
             {
@@ -132,6 +193,10 @@ class ValidationRequestHandler(BaseHTTPRequestHandler):
         )
 
     def do_POST(self) -> None:
+        raw = self._read_body()
+        if raw is None:
+            return
+
         if self.path != VALIDATE_PATH:
             self._respond(
                 404,
@@ -145,26 +210,6 @@ class ValidationRequestHandler(BaseHTTPRequestHandler):
             )
             return
 
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            length = -1
-
-        if length < 0 or length > MAX_REQUEST_BYTES:
-            self.close_connection = True
-            self._respond(
-                413,
-                {
-                    "service_version": SERVICE_VERSION,
-                    "error": "size",
-                    "reasons": [f"Request body must be 1 to {MAX_REQUEST_BYTES} bytes."],
-                    "authorization": AUTHORIZATION_STATUS,
-                    "execution": EXECUTION_STATUS,
-                },
-            )
-            return
-
-        raw = self.rfile.read(length)
         try:
             payload = json.loads(raw.decode("utf-8"))
         except (ValueError, RecursionError):
