@@ -38,9 +38,10 @@ changes, review the diff and repeat the checks against the new revision.
   collect fresh success, replay rejection, interruption and recovery runs.
   Have an independent reviewer reconcile each simulator trace with host
   decisions, reservation deltas, logs and final state. Retain failed trials.
-- [ ] **Validation service resource limits.** Add a socket timeout and bound
-  concurrent connections, or record the accepted risk. A client that stalls
-  mid-request currently holds a thread. See T15 in the
+- [ ] **Validation service resource limits.** Required for publication.
+  Confirm the candidate enforces the 10-second request deadline, the
+  16-connection cap and the 64 KiB body limit, and that their regression
+  tests pass. An accepted risk cannot close this item. See T15 in the
   [threat model](threat-model.md).
 - [ ] **Merged revision and publication.** Repeat the [checks below](#reproduce-the-model-evidence)
   and external checks on the final merged revision. Record CI links,
