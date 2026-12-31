@@ -21,7 +21,8 @@ changes, review the diff and repeat the checks against the new revision.
 
 - [ ] **Independent human sign-off.** Have an independent human reviewer
   reconcile the [review history](#review-history)
-  with the candidate, including the five follow-up diffs. Record how each
+  with the candidate, including every follow-up diff and
+  [open review gap](#open-review-gaps). Record how each
   finding was resolved and who checked it. Rehearse the
   [upgrade procedure](key-custody.md#installation-purpose) with disposable
   data. Confirm the old installation stays stopped, its evidence is retained
@@ -40,9 +41,11 @@ changes, review the diff and repeat the checks against the new revision.
   decisions, reservation deltas, logs and final state. Retain failed trials.
 - [ ] **Validation service resource limits.** Required for publication.
   Confirm the candidate enforces the 10-second request deadline, the
-  16-connection cap and the 64 KiB body limit, and that their regression
-  tests pass. An accepted risk cannot close this item. See T15 in the
-  [threat model](threat-model.md).
+  20-second response-write deadline, the 16-connection cap and the 64 KiB
+  body limit, and that their regression tests pass. An accepted risk cannot
+  close this item. The AI review of #55 was static and followed the merge.
+  See the [open review gaps](#open-review-gaps). Windows CI does not run the
+  service tests. See T15 in the [threat model](threat-model.md).
 - [ ] **Merged revision and publication.** Repeat the [checks below](#reproduce-the-model-evidence)
   and external checks on the final merged revision. Record CI links,
   dependency versions, skips and both transport results. Check the distribution
@@ -113,11 +116,14 @@ custody, human approval, external simulator behavior or release sign-off.
 
 ## Review history
 
-**Claude, an AI assistant, wrote all eleven reviews below at the project
-owner’s request.** The owner’s GitHub account (`Deskinsm`) posted them,
-so GitHub displays that account as the author. These comments document
-AI review of the design and code. They do not satisfy the independent
-human sign-off required above.
+**Every review below was written by an AI assistant at the project owner’s
+request. None is an independent human review, and none satisfies the human
+sign-off required above.**
+
+### Reviews of #33 to #48
+
+Claude wrote these reviews. The owner’s GitHub account (`Deskinsm`) posted
+them, so GitHub displays that account as the author.
 
 Baseline [`efea447`](https://github.com/Deskinsm/project-nightjar/commit/efea447ae7ce20f3b5d263d218560cdc4f838e75)
 merged #43. [All six CI jobs passed](https://github.com/Deskinsm/project-nightjar/actions/runs/49223745886).
@@ -128,7 +134,8 @@ The Windows job runs a subset. The package version at this baseline is
 Each PR link opens the latest review comment used in this audit. The middle
 column names the commit discussed in that comment. The last column compares
 it with the PR head at merge. A matching revision establishes review coverage
-for that change alone.
+for that change alone. The #44 review also read the five follow-up diffs
+for #33 to #43.
 
 | Review and scope | Reviewed | PR head and follow-up |
 | --- | --- | --- |
@@ -143,6 +150,51 @@ for that change alone.
 | [#41](https://github.com/Deskinsm/project-nightjar/pull/41#pullrequestreview-6324723571) Installation purpose | `2aac26a` | Same revision |
 | [#42](https://github.com/Deskinsm/project-nightjar/pull/42#pullrequestreview-6325164882) Evidence provenance | `bdd6b2b` | Same revision |
 | [#43](https://github.com/Deskinsm/project-nightjar/pull/43#pullrequestreview-6325345110) Simulator criteria | `780d723` | [`702dcee`](https://github.com/Deskinsm/project-nightjar/compare/780d723..702dcee) Stale confirmation and lock-held tests, plus the test map. |
+| [#44](https://github.com/Deskinsm/project-nightjar/pull/44#pullrequestreview-6336179117) Release audit | `5228016` | [`1491e9e`](https://github.com/Deskinsm/project-nightjar/compare/5228016..1491e9e) AI review attribution, human sign-off wording and migration evidence list. No recorded review. |
+| [#45](https://github.com/Deskinsm/project-nightjar/pull/45#pullrequestreview-6336991254) Migration rehearsal | `baa929e` | [`cf8d214`](https://github.com/Deskinsm/project-nightjar/compare/baa929e..cf8d214) Observed legacy stop and full archive layout checks. No recorded review. The #46 reviews ran the updated rehearsal. |
+| [#46](https://github.com/Deskinsm/project-nightjar/pull/46#pullrequestreview-6341452972) Offline evidence verifier | `677f718` | Same revision |
+| [#47](https://github.com/Deskinsm/project-nightjar/pull/47#pullrequestreview-6380339586) Lab readiness check | `c7598c4` | Same revision |
+| [#48](https://github.com/Deskinsm/project-nightjar/pull/48#pullrequestreview-6398293643) Lab rehearsal records | `8ec5877` | Same revision |
+
+### Reviews of #49 to #55
+
+**GitHub holds no review of these changes.** Claude and ChatGPT, both AI
+assistants, gave the verdicts below to the owner in chat. The table records
+what was reported. It is not a substitute for the reviews themselves.
+Each PR merged at the listed head.
+
+| PR and scope | PR head | AI review reported to the owner |
+| --- | --- | --- |
+| [#49](https://github.com/Deskinsm/project-nightjar/pull/49) Terminal output escaping | `37e82e4` | None recorded |
+| [#50](https://github.com/Deskinsm/project-nightjar/pull/50) Oversized final audit record | `1f5c7e9` | Claude, same revision. No important findings. |
+| [#51](https://github.com/Deskinsm/project-nightjar/pull/51) JSON decoder limits in the service | `d7da493` | Claude, same revision. No important findings. |
+| [#52](https://github.com/Deskinsm/project-nightjar/pull/52) Hold duration ceiling | `9dcd144` | Claude, same revision. No important findings. Claude had also supplied a draft of this change. |
+| [#53](https://github.com/Deskinsm/project-nightjar/pull/53) HTTP request framing | `9d8db88` | ChatGPT requested changes at `6e9383d`, then reported no blocking findings at the merged head. |
+| [#54](https://github.com/Deskinsm/project-nightjar/pull/54) Planner decoding failures | `29e10e2` | ChatGPT, same revision. No blocking findings. |
+| [#55](https://github.com/Deskinsm/project-nightjar/pull/55) Service resource limits | `ee42728` | ChatGPT, same revision, static review after the merge, reported 2026-12-31. No blocking findings. The reviewer ran no tests. |
+
+Claude wrote #53, #54 and #55. Its own checks of those changes are not
+listed as reviews.
+
+[`7fc1704`](https://github.com/Deskinsm/project-nightjar/commit/7fc17042d316200f7213c048d2f1254a72a8a986)
+merged #55. [All six CI jobs passed](https://github.com/Deskinsm/project-nightjar/actions/runs/52036810975).
+Python 3.12 reported 638 passes and two skips. All 15 Node tests passed.
+The Windows job runs six test files and reported 63 passes and 92 skips. It
+does not run the validation service or planner tests.
+
+### Open review gaps
+
+These remain open for the human sign-off. Record who closed each one and how.
+
+- **#55 merged before its review.** The later AI review was static, with no
+  independent test execution. It covers the mandatory service limits.
+- **#49 has no recorded review.** It changes what an operator sees when
+  validating an untrusted mission.
+- **The final follow-ups to #44 and #45 have no recorded review.** The #45
+  follow-up changes the migration rehearsal code.
+- **The reviews of #50 to #55 are not retained on GitHub.** Attach the
+  original text to the release review, or review those changes again.
+- **No independent human review is recorded for any PR listed here.**
 
 ## Proposed release notes
 
@@ -151,6 +203,45 @@ for that change alone.
 - Independent stop and recovery paths in a deterministic model. A signed
   executor and immutable installation purpose separate it from dry runs.
 - Shared refusal evidence, per-file hash chains and offline review tools.
+
+Bug fixes
+
+- `nightjar validate` prints the mission description as an escaped, quoted
+  string. Untrusted text can no longer add a false verdict line or send
+  control characters to the terminal (#49).
+- If the final record in a mission’s audit log exceeds the 1 MiB record limit,
+  the simulation host returns exit 5 instead of dropping the client connection.
+  The approval stays spent. The limit applies to one record, not to the total
+  size of the log (#50).
+- The validation service returns a structured 400 error for JSON that exceeds
+  Python’s decoder limits (#51).
+- Extreme hold durations no longer crash validation or the supervised hosts.
+  The mission schema refuses holds above 86,400 seconds (#52). See the
+  [hold limits](safety-policy.md#hold-duration-limits).
+- `parse_planner_output` reports every expected decoding failure as
+  `PlannerError`. Programming errors now propagate (#54).
+
+Validation service hardening
+
+- Every handler reads the whole request body, or refuses it and closes the
+  connection. Leftover bytes can no longer run as a second request (#53).
+- Each request must arrive within 10 seconds. Partial progress and idle
+  keep-alive cannot extend the deadline (#55).
+- Response writes must finish within 20 seconds of the start of that same
+  request deadline. This is an absolute limit, not 20 seconds per write (#55).
+- The service handles at most 16 connections at once (#55).
+
+The service remains loopback-only and cannot authorize or execute a mission.
+
+Compatibility changes
+
+- A hold above 86,400 seconds is now a schema error. `nightjar validate` exits
+  2 instead of 1. The service returns 422 instead of 200 with
+  `approved: false`.
+- The service refuses chunked requests, conflicting or malformed framing and
+  truncated bodies with 400. A declared body over 64 KiB gets 413 on every route.
+- Timed-out connections and connections above the cap close without an HTTP
+  response. Clients that stay idle for more than 10 seconds must reconnect.
 
 Breaking changes include fresh purpose-bound provisioning, a new signed
 executor name and retirement of caller-selected trust overrides and v1
