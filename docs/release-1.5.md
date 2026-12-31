@@ -41,10 +41,11 @@ changes, review the diff and repeat the checks against the new revision.
   decisions, reservation deltas, logs and final state. Retain failed trials.
 - [ ] **Validation service resource limits.** Required for publication.
   Confirm the candidate enforces the 10-second request deadline, the
-  16-connection cap and the 64 KiB body limit, and that their regression
-  tests pass. An accepted risk cannot close this item. The limits merged in
-  #55, which has an [open review gap](#open-review-gaps). Windows CI does not
-  run the service tests. See T15 in the [threat model](threat-model.md).
+  20-second response-write deadline, the 16-connection cap and the 64 KiB
+  body limit, and that their regression tests pass. An accepted risk cannot
+  close this item. The AI review of #55 was static and followed the merge.
+  See the [open review gaps](#open-review-gaps). Windows CI does not run the
+  service tests. See T15 in the [threat model](threat-model.md).
 - [ ] **Merged revision and publication.** Repeat the [checks below](#reproduce-the-model-evidence)
   and external checks on the final merged revision. Record CI links,
   dependency versions, skips and both transport results. Check the distribution
@@ -159,18 +160,18 @@ for #33 to #43.
 
 **GitHub holds no review of these changes.** Claude and ChatGPT, both AI
 assistants, gave the verdicts below to the owner in chat. The table records
-what they reported. It is not a substitute for the reviews themselves.
+what was reported. It is not a substitute for the reviews themselves.
 Each PR merged at the listed head.
 
 | PR and scope | PR head | AI review reported to the owner |
 | --- | --- | --- |
 | [#49](https://github.com/Deskinsm/project-nightjar/pull/49) Terminal output escaping | `37e82e4` | None recorded |
-| [#50](https://github.com/Deskinsm/project-nightjar/pull/50) Oversized simulation audit log | `1f5c7e9` | Claude, same revision. No important findings. |
+| [#50](https://github.com/Deskinsm/project-nightjar/pull/50) Oversized final audit record | `1f5c7e9` | Claude, same revision. No important findings. |
 | [#51](https://github.com/Deskinsm/project-nightjar/pull/51) JSON decoder limits in the service | `d7da493` | Claude, same revision. No important findings. |
 | [#52](https://github.com/Deskinsm/project-nightjar/pull/52) Hold duration ceiling | `9dcd144` | Claude, same revision. No important findings. Claude had also supplied a draft of this change. |
 | [#53](https://github.com/Deskinsm/project-nightjar/pull/53) HTTP request framing | `9d8db88` | ChatGPT requested changes at `6e9383d`, then reported no blocking findings at the merged head. |
 | [#54](https://github.com/Deskinsm/project-nightjar/pull/54) Planner decoding failures | `29e10e2` | ChatGPT, same revision. No blocking findings. |
-| [#55](https://github.com/Deskinsm/project-nightjar/pull/55) Service resource limits | `ee42728` | None recorded |
+| [#55](https://github.com/Deskinsm/project-nightjar/pull/55) Service resource limits | `ee42728` | ChatGPT, same revision, static review after the merge, reported 2026-12-31. No blocking findings. The reviewer ran no tests. |
 
 Claude wrote #53, #54 and #55. Its own checks of those changes are not
 listed as reviews.
@@ -185,12 +186,13 @@ does not run the validation service or planner tests.
 
 These remain open for the human sign-off. Record who closed each one and how.
 
-- **#55 has no recorded review.** It implements the mandatory service limits.
+- **#55 merged before its review.** The later AI review was static, with no
+  independent test execution. It covers the mandatory service limits.
 - **#49 has no recorded review.** It changes what an operator sees when
   validating an untrusted mission.
 - **The final follow-ups to #44 and #45 have no recorded review.** The #45
   follow-up changes the migration rehearsal code.
-- **The reviews of #50 to #54 are not retained on GitHub.** Attach the
+- **The reviews of #50 to #55 are not retained on GitHub.** Attach the
   original text to the release review, or review those changes again.
 - **No independent human review is recorded for any PR listed here.**
 
@@ -207,8 +209,10 @@ Bug fixes
 - `nightjar validate` prints the mission description as an escaped, quoted
   string. Untrusted text can no longer add a false verdict line or send
   control characters to the terminal (#49).
-- An oversized audit log that blocks simulation startup returns exit 5
-  instead of dropping the client connection. The approval stays spent (#50).
+- If the final record in a mission’s audit log exceeds the 1 MiB record limit,
+  the simulation host returns exit 5 instead of dropping the client connection.
+  The approval stays spent. The limit applies to one record, not to the total
+  size of the log (#50).
 - The validation service returns a structured 400 error for JSON that exceeds
   Python’s decoder limits (#51).
 - Extreme hold durations no longer crash validation or the supervised hosts.
@@ -222,7 +226,9 @@ Validation service hardening
 - Every handler reads the whole request body, or refuses it and closes the
   connection. Leftover bytes can no longer run as a second request (#53).
 - Each request must arrive within 10 seconds. Partial progress and idle
-  keep-alive cannot extend the deadline. Response writes are also bounded (#55).
+  keep-alive cannot extend the deadline (#55).
+- Response writes must finish within 20 seconds of the start of that same
+  request deadline. This is an absolute limit, not 20 seconds per write (#55).
 - The service handles at most 16 connections at once (#55).
 
 The service remains loopback-only and cannot authorize or execute a mission.
