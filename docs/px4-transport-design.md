@@ -2,7 +2,9 @@
 
 **Status: draft for review. Nothing described here is implemented.**
 External dispatch stays disabled. This document changes no authorization
-behavior, isolation rule, acceptance requirement or package version. If it
+behavior, isolation rule, acceptance requirement or package version. It
+authorizes neither an [isolated evaluation](#evaluation-and-release-are-separate-decisions)
+nor release-enabled dispatch. If it
 conflicts with [simulator-boundary.md](simulator-boundary.md) or
 [simulation-readiness.md](simulation-readiness.md), those documents win.
 
@@ -14,8 +16,8 @@ conflicts with [simulator-boundary.md](simulator-boundary.md) or
 | Rehearsal environment | PX4 `v1.18.0-beta1` on WSL2, unchanged. Its results do not count here. |
 
 The PX4 and MAVSDK statements below come from reading source at those
-commits. **None has been tested.** Each needs confirmation in a trial before
-anything relies on it. [Source references](#source-references) lists the files.
+commits. **None has been tested.** Each needs confirmation by test before any
+acceptance claim relies on it. [Source references](#source-references) lists the files.
 
 ## Summary
 
@@ -30,12 +32,16 @@ Three findings shape the design:
    Nightjar cannot cancel the repeats or recheck authorization before them.
 2. **A late takeoff could override a landing.** Arm and takeoff repeats are not
    ordered against a recovery command with a different command ID.
-3. **Without modifying PX4, no option examined proves that nothing is accepted
-   after a stop.** A command already in flight can still reach PX4 after
-   admission closes. This is the main open question, [Q1](#outstanding-questions).
+3. **Without modifying PX4, no option examined guarantees that nothing is
+   accepted after a stop.** A command already in flight can still reach PX4
+   after admission closes. This is the main open question,
+   [Q1](#outstanding-questions).
 
-**Recommendation:** do not start implementation. Resolve Q1 first, using
-option B with option D as the leading candidate.
+The exact point where PX4 irreversibly accepts a transition is also
+**unproven**, [Q10](#outstanding-questions).
+
+**Recommendation:** do not start implementation. Resolve Q1 and Q10 first.
+Options B and D together remove other problems, but they do not answer Q1.
 
 ## Architecture
 
@@ -56,7 +62,7 @@ flowchart TB
     subgraph X[Isolated software simulator]
         M[MAVLink receiver]
         Q[Command queue, depth 8]
-        C[Commander<br/>state change]
+        C[Commander<br/>intended, then effective state]
         V[Simulated vehicle]
     end
     subgraph O[Independent observation]
@@ -97,23 +103,60 @@ sequenceDiagram
     G-->>S: Admission closed
     Note over M,C: Already in flight. Cannot be recalled.
     M->>C: B. Received and queued
-    C->>C: C. State changes
-    C-->>T: D. Acknowledgement
+    C->>C: C. Intended state changes
+    C-->>T: Acknowledgement
+    C->>C: D. Effective state changes
     Note over C: E. Effect observed
 ```
 
 | Point | Meaning | Clock |
 | --- | --- | --- |
-| A | Nightjar can no longer recall the command | Host |
-| B | PX4 decodes the message and timestamps it | Simulator |
-| C | PX4 Commander changes arming state or flight mode | Simulator |
-| D | Nightjar receives an acknowledgement, if any | Host |
-| E | Telemetry or the simulator log shows the effect | Simulator |
+| A. Sent | Nightjar can no longer recall the command | Host |
+| B. Received | PX4 decodes the message and timestamps it | Simulator |
+| C. Intended state | Commander records the requested flight mode, or changes the arming state | Simulator |
+| D. Effective state | The mode PX4 is actually running (`nav_state`), or the published armed output | Simulator |
+| E. Observed effect | Independent evidence that the vehicle responded, such as leaving the ground | Simulator |
 
-**This document takes C as the point where PX4 irreversibly accepts a
-transition.** A is where Nightjar loses control. Neither D nor a returning
-client call shows when C happened. An accepted takeoff means the flight mode
-changed. It does not mean the vehicle is airborne.
+An acknowledgement is not one of these points. It proves neither D nor E.
+
+**C, D and E are different events.** For a takeoff, reading the source shows:
+
+- The command changes the **intended** mode and PX4 acknowledges it at once.
+- PX4 works out the **effective** mode at the start of a later Commander pass.
+  The failsafe logic can choose a different mode from the one intended.
+- The vehicle leaves the ground later, if at all.
+
+So an accepted takeoff command does not show that takeoff mode is running or
+that the vehicle is airborne. Arming differs: Commander changes the arming
+state while handling the command, then publishes the armed output.
+
+### The acceptance point is unproven
+
+[simulator-boundary.md](simulator-boundary.md#what-an-external-run-must-demonstrate)
+requires the exact point of irreversible acceptance to be documented before any
+external run. **This document does not establish it.** C and D are candidates
+only. The answer may differ between arm and takeoff. This is
+[Q10](#outstanding-questions).
+
+Q10 must be answered before any transport exists, so the answer cannot depend
+on a Nightjar trial. It needs a reviewed argument from the PX4 source, supported
+by standalone tests of the unmodified simulator with no Nightjar connection.
+Those tests need their own approval. An isolated evaluation must later confirm
+the answer.
+
+Until Q10 is settled, use these conservative rules to judge an old-session
+command against a stop. They can fail a trial. They cannot support a pass:
+
+| Evidence | Result |
+| --- | --- |
+| C and D both clearly before closure | Provisionally accepted before closure. E may follow later. |
+| Complete records show neither C nor D for the declared observation interval | Provisionally not accepted |
+| C or D clearly after closure | **Trial fails** |
+| Any order that is missing or [ambiguous](#ordering-events) | **Trial does not pass** |
+
+C has no timestamp of its own in the PX4 log. It can only be placed between
+the logged command receipt and its acknowledgement. An evaluation must use that
+whole span.
 
 ## Trust boundaries
 
@@ -167,15 +210,34 @@ name to those lists without changing these checks would remove that protection.
 An implementation must use a complete per-executor table that refuses any name
 without an entry.
 
-**Open:** v2 approvals do not bind the simulator build or launch settings.
-Whether they should is [Q6](#outstanding-questions).
+### Future requirement: bind the simulator build and configuration
+
+An approval for external simulation **must** bind the exact simulator that the
+reviewer approved. Current v2 approvals do not, so they must never authorize
+this executor. At a minimum, bind:
+
+- the SHA-256 of the simulator executable
+- the PX4 release and source commit
+- the vehicle model
+- a digest of the full launch configuration: startup scripts, parameters,
+  environment and logging settings
+- the fixed loopback endpoint
+
+The host must compute these values itself and refuse any mismatch **before
+reservation**. A simulator restart or configuration change ends the session.
+The binding records what was approved. It does not prove what a compromised
+host actually ran.
+
+This needs a new approval format, designed and reviewed separately. The v2
+format and its signed bytes stay unchanged. The exact fields and encoding are
+[Q6](#outstanding-questions).
 
 ## Authorization lifecycle and replay protection
 
 | Step | Requirement |
 | --- | --- |
 | 1. Before signing | Read home from the simulator. Never accept it from a client. |
-| 2. Before reservation | Check policy, supported actions, executor, purpose, pin, key and signature. |
+| 2. Before reservation | Check policy, supported actions, executor, purpose, pin, key, signature and the simulator binding. |
 | 3. Reservation | Spend the nonce once in the registry. It is never refunded. |
 | 4. Before each gated transition | Recheck the reservation, session, purpose, stop state and both deadlines. |
 | 5. After arming | Read home again before takeoff. PX4 can set a new home when it arms. |
@@ -204,16 +266,16 @@ with an intent record and no confirmed outcome as ambiguous.
 | Option | Benefit | Problem |
 | --- | --- | --- |
 | A. Stock MAVSDK action calls | Existing, familiar API | Up to four sends per command. No setting for the retry count or call to cancel a pending command was found. Cancelling the Python call does not stop the repeats. Setting takeoff height writes an autopilot parameter. |
-| B. Single-send transport owned by the supervisor | One gated handoff is one send. No hidden retries. | New security-sensitive code. A lost command becomes an ambiguous outcome. A stalled simulator can still accept it late. |
-| C. Session check inside the simulator | Could refuse old work at the acceptance point | Requires a modified PX4, which is then no longer the reviewed release |
+| B. Single-send transport owned by the supervisor | One gated handoff is one send. No hidden retries. | New security-sensitive code. A lost command becomes an ambiguous outcome. A stalled simulator can still accept it late, so it does not answer Q1. |
+| C. Session check inside the simulator | Could refuse old work inside PX4, once Q10 identifies where | Requires a modified PX4, which is then no longer the reviewed release |
 | D. Fresh simulator for every session | An old command has no live instance to reach after re-enable or restart | Does not cover a command in flight when the stop arrives. Teardown must not interrupt recovery or destroy evidence. |
 
 **Option A should be rejected for arm and takeoff.** The current
 [ordering rule](key-custody.md#stop-and-command-ordering-phase-4) says no
 command may be queued downstream for later unchecked delivery.
 
-**B with D is the leading candidate.** It removes repeats and separates
-sessions. It leaves Q1 open. Writing a parameter to set takeoff height also
+**B with D is the best starting point, not a solution.** It removes repeats and
+separates sessions. It leaves Q1 and Q10 open. Writing a parameter to set takeoff height also
 conflicts with the [prohibited capabilities](safety-policy.md#prohibited-capabilities),
 so any option needs an answer to [Q5](#outstanding-questions).
 
@@ -226,24 +288,34 @@ recall a sent command.** The three existing reports stay separate:
 2. Durable stop recorded
 3. Key revocation committed, which is a separate operation
 
-An external transport needs a fourth: **downstream settled.** It means evidence
-shows that no earlier gated command can still be accepted. A stop must never
-report it by default or infer it from a timeout. Until it is established, the
-host must stay closed and refuse re-enablement.
+**The requirement is strict: no old-session command may be accepted after
+closure.** One such acceptance is a violation, however brief, expected or
+harmless it appears.
+
+An external transport needs a fourth report: **downstream inactive.** It means
+evidence shows that no earlier gated command is still waiting or being resent.
+A settling period can support that evidence. It has limits:
+
+- It **cannot excuse** an acceptance that happened after closure, including one
+  inside the settling period.
+- It must never move the recorded closure time. Delaying closure until work
+  settles would also break the two-second stop target.
+- A timeout alone does not establish it. Until it is established, the host
+  stays closed and refuses re-enablement.
 
 | Stop arrives | Required result |
 | --- | --- |
 | Before the gate passes | Nothing is sent |
-| After the gate passes, before C | **Unresolved, Q1** |
-| After arm is accepted, before takeoff | Takeoff is never sent. Protected recovery disarms. |
-| After takeoff is accepted | No recall. The existing plan or recovery must still land the vehicle. |
+| After the gate passes, before acceptance | Must not be accepted after closure. **No mechanism found, Q1.** |
+| After arm may have been accepted, before takeoff is sent | Takeoff is never sent. Protected recovery disarms. |
+| After takeoff may have been accepted | No recall. The existing plan or recovery must still land the vehicle. |
 | During recovery | Recovery continues |
 
 ### Ordering guarantees that are missing
 
 - **In-flight acceptance.** The boundary document requires no old-session
-  acceptance after closure. A command sent just before closure can reach C just
-  after it. The time between them has no proven upper bound if PX4 is stalled.
+  acceptance after closure. A command sent just before closure can be accepted
+  just after it. If PX4 is stalled, that delay has no proven upper bound.
 - **Recovery overtaken by a repeat.** With option A, a repeated takeoff can be
   sent after a landing command. Reading the source, PX4 would treat it as a new
   mode request.
@@ -263,7 +335,7 @@ Every gated transition ends in one of these states:
 | --- | --- | --- |
 | Not sent | Intent recorded and the sender confirms it wrote nothing | Refuse. Nonce stays spent. |
 | **Ambiguous** | Sent, or possibly sent, without a confirmed effect | Recover, report exit 5, never resend |
-| Accepted | Simulator state shows the change | Continue |
+| Confirmed | Effective state (D) and the expected effect (E) are both observed | Continue |
 | Contradictory | Acknowledgement and simulator state disagree | Treat as ambiguous |
 
 | Failure | Required behavior |
@@ -311,18 +383,31 @@ A host-side deadline does not bound simulator time.
 | Limit to declare before any trial | Evidence needed |
 | --- | --- |
 | Gate decision to bytes sent (A) | Host timestamps under load |
-| Bytes sent to acceptance (A to C) | Capture and simulator log on a correlated timeline, including a stalled simulator |
+| Bytes sent to intended state (A to C) and effective state (A to D) | Capture and simulator log on a correlated timeline, including a stalled simulator |
 | Stop request to admission closed | Existing test, repeated with the transport under load |
-| Admission closed to downstream settled | An argument covering every buffer, queue and resend, plus trials |
+| Admission closed to downstream inactive | An argument covering every buffer, queue and resend, plus trials. Supporting evidence only. |
 | Durable stop publication | Trials with a busy and a failed registry |
 | Recovery to confirmed landed and disarmed | Trials for each failure case |
 | Observation after stop or restart | Longer than the longest justified queue or resend lifetime |
 | Clock offset, drift and error | Measured before, during and after each trial |
 
-If the clock error is larger than the gap between two events, their order is
-**ambiguous** and the trial does not pass. Trials can disprove a limit. They
-cannot prove a worst case, so each limit also needs a reviewed argument from
-the transport's design.
+Trials can disprove a limit. They cannot prove a worst case, so each limit also
+needs a reviewed argument from the transport's design.
+
+### Ordering events
+
+Treat every timestamp as an interval, not an instant. Its width covers clock
+offset, drift, resolution and any gap in what was observed.
+
+| Intervals for events X and Y | Order |
+| --- | --- |
+| X ends strictly before Y starts | X came first |
+| They overlap | **Ambiguous** |
+| They touch at a single value | **Ambiguous** |
+| Either interval is missing or has no known bound | **Ambiguous** |
+
+An ambiguous order never passes a trial that depends on it. Do not narrow an
+interval after seeing the result, and do not use midpoints to choose an order.
 
 ## Independent observation
 
@@ -331,7 +416,7 @@ Nightjar's own logs cannot confirm Nightjar's claims. A trial needs:
 | Observer | Shows | Weakness |
 | --- | --- | --- |
 | Passive capture of the simulator link | Every message sent, repeats and timing | Does not show acceptance |
-| PX4 log (`vehicle_command`, `vehicle_command_ack`, `vehicle_status`, `actuator_armed`, `vehicle_land_detected`) | Receipt, sender, result, arming time and landing on one clock | Produced by the system under test. Can drop data. |
+| PX4 log (`vehicle_command`, `vehicle_command_ack`, `vehicle_status`, `actuator_armed`, `vehicle_land_detected`) | Receipt, sender, result, intended and effective mode, arming and landing on one clock | Produced by the system under test. Can drop data. Does not timestamp point C directly. |
 | Nightjar host records | Gate, stop, reservation and recovery times | Not independent |
 
 - **Observers send nothing.** That includes heartbeats, which could change
@@ -350,21 +435,24 @@ These criteria restate how a future run would meet
 
 | ID | Case | Pass condition |
 | --- | --- | --- |
-| AC-1 | Success and replay | One reservation, one arm and one takeoff accepted, then landed and disarmed. Resubmission is refused with no new message to the simulator. |
+| AC-1 | Success and replay | One reservation. One arm and one takeoff, each confirmed in effective state and observed effect, then landed and disarmed. Resubmission is refused with no new message to the simulator. |
 | AC-2 | Work held downstream across a stop | Delivery is held, then released after stop, after re-enable and after restart, in separate trials for arm and takeoff. Nothing stale is accepted. |
-| AC-3 | Stop racing acceptance | Both orders are recorded with clock error. Nothing from the old session is accepted after closure. |
+| AC-3 | Stop racing acceptance | Both orders are recorded, each with strictly separated intervals. Nothing from the old session is accepted after closure, including during a settling period. |
 | AC-4 | Lost acknowledgement, client disconnect and host death | No resend and no refund. The last accepted effect matches the simulator log. |
 | AC-5 | Registry unavailable during recovery | Recovery completes without it and the final state is confirmed independently. |
 | AC-6 | Wrong identity | Dry-run, in-process, archived and legacy approvals are refused before reservation, with no message sent. |
-| AC-7 | Late or repeated command during recovery | Recovery still ends landed and disarmed, or the trial reports failure. |
+| AC-7 | Late or repeated command during recovery | Recovery ends landed and disarmed, confirmed independently, and stays that way for the declared observation interval. **Anything else is a failed trial, even if Nightjar reports the failure correctly.** |
 | AC-8 | Unexpected sender | A command from another source is detected and fails the trial. |
+
+Honest failure reporting is required, but it never turns a failed trial into a
+pass. The same applies to a trial that is ambiguous or inconclusive.
 
 For every case, declare the trial count, limits, clock uncertainty and fault
 method first. Keep failed trials. Report the worst observed result. An
 independent reviewer reconciles every trace. Repeat all cases if the commit,
 simulator, settings or host changes.
 
-**AC-2 and AC-3 cannot be claimed for any option until Q1 is resolved.**
+**AC-2 and AC-3 cannot be claimed for any option until Q1 and Q10 are resolved.**
 
 ## Isolation and hardware exclusion
 
@@ -396,15 +484,19 @@ therefore:
 
 | ID | Question | Blocks |
 | --- | --- | --- |
-| **Q1** | How can "no acceptance after closure" hold for a command already in flight? Is a check at PX4's acceptance point required, or can a bounded and proven settling step satisfy the requirement as written? | All implementation |
+| **Q1** | What mechanism guarantees that a command already in flight is never accepted after closure? A settling period is not an answer. | All implementation |
 | Q2 | What recovers the vehicle if the host dies, without creating a second uncontrolled sender? | Implementation |
 | Q3 | Should a stop during flight trigger an early landing or let the approved plan finish? | Stop design |
 | Q4 | May recovery commands be resent, and how is a late takeoff prevented from overriding them? | Recovery design |
 | Q5 | How is takeoff height set without writing an autopilot parameter in flight or during a session? | Transport design |
-| Q6 | Should an approval bind the simulator digest and launch settings? That would need a new approval format. | Identity design |
-| Q7 | How are host and simulator clocks correlated, and what error is acceptable? | Acceptance trials |
+| Q6 | Binding the simulator build and configuration is required. Which exact fields, encoding and approval format achieve it? | Implementation |
+| Q7 | How are host and simulator clocks correlated, and what error is acceptable? | Isolated evaluation |
 | Q8 | Is a single-send transport written in this project, or can a maintained library provide it? Who reviews it? | Implementation |
-| Q9 | Which isolated host is used, and who is the independent human reviewer? | Acceptance trials |
+| Q9 | Which isolated host is used, and who is the independent human reviewer? | Isolated evaluation |
+| **Q10** | At what exact point does PX4 irreversibly accept an arm, and a takeoff? Is it the intended state, the effective state or something else? | All implementation |
+
+If Q1 has no answer without modifying PX4, the transport cannot meet the
+requirement and must not be built on the reviewed release.
 
 Q1 must not be settled by redefining closure or acceptance to fit the
 transport. If the requirement itself should change, that needs a separate
@@ -414,22 +506,57 @@ proposal and human review.
 
 Do not begin transport code while **any** of these is true:
 
-1. Q1, Q2, Q4, Q5 or Q8 has no reviewed answer.
+1. Q1, Q2, Q4, Q5, Q6, Q8 or Q10 has no reviewed answer.
 2. A gated command can be resent without a fresh check.
 3. Any buffer, queue or resend has an unknown lifetime.
 4. The new executor identity depends on a default branch in existing code.
 5. Recovery needs the registry, an approval or an open session.
 6. An independent human has not reviewed this design.
 
-Do not enable external dispatch, even with working code, while **any** of these
-is true:
+### Evaluation and release are separate decisions
 
-1. An acceptance criterion is unmet, inconclusive or missing evidence.
-2. A required limit or clock uncertainty was not declared before the trials.
-3. The run used WSL2, a beta simulator or an unreviewed binary.
-4. A serial, USB, radio or non-loopback endpoint is reachable.
-5. The [release checklist](release-1.5.md) items for the simulator boundary and
-   PX4 acceptance are open.
+Acceptance evidence needs a transport that can reach a simulator. Release needs
+that evidence first. These are two different permissions:
+
+| | Isolated evaluation | Release-enabled dispatch |
+| --- | --- | --- |
+| Purpose | Produce acceptance evidence | Let a released Nightjar command an external simulator |
+| Where | One named isolated host that meets [simulation-readiness.md](simulation-readiness.md) | Only what a later release review defines |
+| Code | One named, unreleased revision. Dispatch stays disabled on `main` and in every package. | The exact revision that was evaluated |
+| Needs acceptance results first | No | **Yes, all of them** |
+| Needs separate written human authorization | Yes | Yes |
+| Authorized by this document | **No** | **No** |
+
+**An isolated evaluation may be authorized only when all of these are true:**
+
+1. Every implementation condition above is cleared, and an independent human
+   has reviewed the transport code.
+2. Q7 and Q9 have reviewed answers.
+3. Every limit, clock uncertainty, trial count and fault method is declared.
+4. The simulator is the reviewed `v1.18.0` binary, bound as described in
+   [Identity](#future-requirement-bind-the-simulator-build-and-configuration).
+   WSL2 and beta simulators do not qualify.
+5. No serial, USB, radio or non-loopback endpoint is reachable.
+6. The owner's written authorization names the revision, host, simulator digest,
+   cases and end date.
+
+An evaluation permits nothing outside its named scope. A pass does not enable
+dispatch.
+
+**Release-enabled dispatch may be considered only when all of these are true:**
+
+1. Every acceptance criterion passed in an authorized isolated evaluation, with
+   no missing, ambiguous or inconclusive evidence.
+2. An independent human reviewer reconciled every trace, including failed trials.
+3. The [release checklist](release-1.5.md) items for the simulator boundary,
+   PX4 acceptance and independent human sign-off are closed.
+4. The release is the exact revision that was evaluated. If enabling dispatch or
+   anything else changes it, repeat every case on the new revision under a new
+   evaluation authorization.
+
+This reading does not change the release checklist, which still requires the
+acceptance criteria to be applied before external dispatch is enabled. A human
+reviewer must confirm the distinction before authorizing any evaluation.
 
 Stop and redesign if the only way forward is to weaken an existing acceptance
 requirement, isolation rule or stop guarantee.
@@ -442,21 +569,22 @@ requirement, isolation rule or stop guarantee.
 | --- | --- | --- |
 | Document the isolated software-only environment | [Isolation](#isolation-and-hardware-exclusion) | Host not selected, Q9 |
 | Distinct signed executor and installation purpose | [Identity](#separate-authorization-identity) | Designed, name not final |
-| Exact point of irreversible acceptance | [Architecture](#where-a-command-can-be-accepted) | Proposed as C, untested |
+| Exact point of irreversible acceptance | [Acceptance point](#the-acceptance-point-is-unproven) | **Open, unproven**, Q10 |
 | Reject legacy, dry-run and in-process approvals before reservation | [Identity](#separate-authorization-identity), AC-6 | Designed |
 | A returning client call is not evidence of acceptance | [Architecture](#where-a-command-can-be-accepted) | Adopted |
 | Predeclare limits and clock uncertainty | [Timing](#timing) | **Open.** No values declared. |
 | Justify the interval against all queues and retries | [Timing](#timing) | **Open** |
 | Common or correlated timeline with error bounds | [Timing](#timing) | **Open**, Q7 |
-| Ambiguous order leaves the gate open | [Timing](#timing) | Adopted |
+| Ambiguous order leaves the gate open | [Ordering events](#ordering-events) | Adopted. Overlapping or touching intervals are ambiguous. |
+| Distinguish receipt time from effect time | [Architecture](#where-a-command-can-be-accepted) | Adopted. Intended and effective state are also separated. |
 
 ### Required cases
 
 | Case | Criteria | State |
 | --- | --- | --- |
 | Success and replay | AC-1 | Not run |
-| Stop while work waits downstream | AC-2 | **Blocked by Q1** |
-| Stop racing acceptance | AC-3 | **Blocked by Q1** |
+| Stop while work waits downstream | AC-2 | **Blocked by Q1 and Q10** |
+| Stop racing acceptance | AC-3 | **Blocked by Q1 and Q10** |
 | Missing acknowledgement, client disconnect or host interruption | AC-4 | Host death blocked by Q2 |
 | Registry unavailable during recovery | AC-5 | Not run |
 
@@ -492,6 +620,8 @@ PX4 at [`935addf`](https://github.com/PX4/PX4-Autopilot/tree/935addf1d6bec6e955b
 - [Arming and home update](https://github.com/PX4/PX4-Autopilot/blob/935addf1d6bec6e955b155494a52e7eb4b750eb3/src/modules/commander/Commander.cpp#L664-L748)
 - [Takeoff and landing as mode changes](https://github.com/PX4/PX4-Autopilot/blob/935addf1d6bec6e955b155494a52e7eb4b750eb3/src/modules/commander/Commander.cpp#L1210-L1257)
 - [Mode change rules](https://github.com/PX4/PX4-Autopilot/blob/935addf1d6bec6e955b155494a52e7eb4b750eb3/src/modules/commander/UserModeIntention.cpp#L44)
+- [Intended and effective mode, with failsafe](https://github.com/PX4/PX4-Autopilot/blob/935addf1d6bec6e955b155494a52e7eb4b750eb3/src/modules/commander/Commander.cpp#L2504-L2540)
+- [Logged intended and effective mode fields](https://github.com/PX4/PX4-Autopilot/blob/935addf1d6bec6e955b155494a52e7eb4b750eb3/msg/versioned/VehicleStatus.msg#L27-L31)
 - [Unsigned message handling](https://github.com/PX4/PX4-Autopilot/blob/935addf1d6bec6e955b155494a52e7eb4b750eb3/src/modules/mavlink/mavlink_sign_control.cpp#L233-L254)
 - [UDP bind address](https://github.com/PX4/PX4-Autopilot/blob/935addf1d6bec6e955b155494a52e7eb4b750eb3/src/modules/mavlink/mavlink_main.cpp#L1170)
 - [Simulator MAVLink links](https://github.com/PX4/PX4-Autopilot/blob/935addf1d6bec6e955b155494a52e7eb4b750eb3/ROMFS/px4fmu_common/init.d-posix/px4-rc.mavlink)
