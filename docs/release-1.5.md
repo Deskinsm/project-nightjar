@@ -2,7 +2,9 @@
 
 **Hold publication.** The merged model has passed CI. External simulator
 ordering, PX4 software acceptance and final review remain open. Keep
-external dispatch disabled. Historical `v1.0.0-sim` results apply only to
+external dispatch disabled. [Decision 0001](decisions/0001-block-external-px4-transport.md)
+blocks the current external PX4 proposal, so the two external simulator items
+below cannot be closed today. They remain required. Historical `v1.0.0-sim` results apply only to
 that release.
 
 [Release checklist](#release-checklist) · [Review history](#review-history) ·
@@ -35,10 +37,14 @@ changes, review the diff and repeat the checks against the new revision.
   dispatch. Retain predeclared limits, clock uncertainty and independent
   traces for both stop orderings, stale queued work and independent recovery.
   A model pass cannot close this item.
+  **Blocked** by [Decision 0001](decisions/0001-block-external-px4-transport.md):
+  no reviewed transport can meet the strict stop rule. The block is not a
+  waiver and does not close this item.
 - [ ] **Supervised PX4 software acceptance.** After the boundary review,
   collect fresh success, replay rejection, interruption and recovery runs.
   Have an independent reviewer reconcile each simulator trace with host
   decisions, reservation deltas, logs and final state. Retain failed trials.
+  **Blocked** until the external simulator boundary item can be closed.
 - [ ] **Validation service resource limits.** Required for publication.
   Confirm the candidate enforces the 10-second request deadline, the
   20-second response-write deadline, the 16-connection cap and the 64 KiB

@@ -388,7 +388,7 @@ Execution may begin only after the signed approval has been verified and atomica
 - Replay protection currently applies only to processes sharing the same SQLite database.
 - The nonce database is not replicated across executor hosts.
 - Audit checkpoints require separate trusted storage. Automatic external anchoring remains open.
-- The primary CLI admits supervised dry runs and in-process simulation. External PX4 dispatch is disabled.
+- The primary CLI admits supervised dry runs and in-process simulation. External PX4 dispatch is disabled, and [Decision 0001](decisions/0001-block-external-px4-transport.md) blocks the current proposal to add it.
 - No production key-management or key-rotation process exists.
 - Testing has used PX4 software simulation.
 - No hardware-in-the-loop testing has occurred.
@@ -407,6 +407,11 @@ nonce. Inspect the host evidence and request a fresh review before retrying.
 ## Development Roadmap
 
 The [1.5 release checklist](release-1.5.md) tracks current release gates.
+
+**External PX4 transport: blocked.** [Decision 0001](decisions/0001-block-external-px4-transport.md)
+records why unmodified PX4 cannot meet the strict stop rule, and which
+capabilities remain supported. The external simulator release items stay open
+and required. No redesign is scheduled or authorized.
 
 Additional research backlog:
 

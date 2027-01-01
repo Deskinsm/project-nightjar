@@ -1,6 +1,10 @@
 # Supervised PX4 simulation transport: architecture and acceptance design
 
-**Status: draft for review. Nothing described here is implemented.**
+**Status: blocked. Nothing described here is implemented.**
+[Decision 0001](decisions/0001-block-external-px4-transport.md) records that this proposal
+cannot meet the strict stop requirements with unmodified PX4. The design is kept
+for reference.
+
 External dispatch stays disabled. This document changes no authorization
 behavior, isolation rule, acceptance requirement or package version. It
 authorizes neither an [isolated evaluation](#evaluation-and-release-are-separate-decisions)
@@ -40,8 +44,9 @@ Three findings shape the design:
 The exact point where PX4 irreversibly accepts a transition is also
 **unproven**, [Q10](#outstanding-questions).
 
-**Recommendation:** do not start implementation. Resolve Q1 and Q10 first.
-Options B and D together remove other problems, but they do not answer Q1.
+**Outcome:** the later [feasibility assessment](simulator-feasibility.md) found no
+answer to Q1 with unmodified PX4. Do not start implementation. Options B and D
+together remove other problems, but they do not answer Q1.
 
 ## Architecture
 
@@ -118,6 +123,9 @@ sequenceDiagram
 | E. Observed effect | Independent evidence that the vehicle responded, such as leaving the ground | Simulator |
 
 An acknowledgement is not one of these points. It proves neither D nor E.
+[Decision 0001](decisions/0001-block-external-px4-transport.md#terms) defines command
+submission, binding acceptance, effective state and observable effect in these
+terms.
 
 **C, D and E are different events.** For a takeoff, reading the source shows:
 
@@ -154,9 +162,14 @@ command against a stop. They can fail a trial. They cannot support a pass:
 | C or D clearly after closure | **Trial fails** |
 | Any order that is missing or [ambiguous](#ordering-events) | **Trial does not pass** |
 
-C has no timestamp of its own in the PX4 log. It can only be placed between
-the logged command receipt and its acknowledgement. An evaluation must use that
-whole span.
+How closely the PX4 log can place C depends on the transition:
+
+- **Arm:** PX4 reads its clock into `armed_time` immediately before it sets the
+  arming state, and logs the value in `vehicle_status`. Treat it as an interval
+  with a declared uncertainty, like any other timestamp.
+- **Takeoff:** C has no timestamp of its own. It can only be placed between the
+  logged command receipt and its acknowledgement. An evaluation must use that
+  whole span.
 
 ## Trust boundaries
 
@@ -374,7 +387,7 @@ Values found in the source:
 | Nightjar window for gated transitions | 100 s, and never past approval expiry | Host |
 | MAVSDK resend interval and count | 0.5 s, 3 resends. Final timeout about 2 s after the first send. | Host |
 | PX4 Commander idle interval | 10 ms | Simulator |
-| PX4 disarm if takeoff does not follow arming | 10 s | Simulator |
+| PX4 disarm if takeoff does not follow arming | 11 s by default: 1 s spool-up (`COM_SPOOLUP_TIME`) plus 10 s (`COM_DISARM_PRFLT`) | Simulator |
 
 **Host and simulator time are different clocks.** The default SIH build
 advances PX4's clock itself. It can run slower than real time, faster, or stop.
@@ -416,7 +429,7 @@ Nightjar's own logs cannot confirm Nightjar's claims. A trial needs:
 | Observer | Shows | Weakness |
 | --- | --- | --- |
 | Passive capture of the simulator link | Every message sent, repeats and timing | Does not show acceptance |
-| PX4 log (`vehicle_command`, `vehicle_command_ack`, `vehicle_status`, `actuator_armed`, `vehicle_land_detected`) | Receipt, sender, result, intended and effective mode, arming and landing on one clock | Produced by the system under test. Can drop data. Does not timestamp point C directly. |
+| PX4 log (`vehicle_command`, `vehicle_command_ack`, `vehicle_status`, `actuator_armed`, `vehicle_land_detected`) | Receipt, sender, result, intended and effective mode, arming and landing on one clock | Produced by the system under test. Can drop data. Timestamps point C for an arm, but not for a takeoff. |
 | Nightjar host records | Gate, stop, reservation and recovery times | Not independent |
 
 - **Observers send nothing.** That includes heartbeats, which could change
@@ -539,8 +552,11 @@ therefore:
 | Q9 | Which isolated host is used, and who is the independent human reviewer? | Isolated evaluation |
 | **Q10** | At what exact point does PX4 irreversibly accept an arm, and a takeoff? Is it the intended state, the effective state or something else? | All implementation |
 
-If Q1 has no answer without modifying PX4, the transport cannot meet the
-requirement and must not be built on the reviewed release.
+**Q1 has no answer with unmodified PX4,** so the transport cannot meet the
+requirement and must not be built on the reviewed release. See
+[Decision 0001](decisions/0001-block-external-px4-transport.md). Q10 has a source-based
+candidate for arm and a cautious working definition for takeoff. Both are
+untested, so Q10 stays open. The other questions are unchanged.
 
 Q1 must not be settled by redefining closure or acceptance to fit the
 transport. If the requirement itself should change, that needs a separate
@@ -663,6 +679,7 @@ PX4 at [`935addf`](https://github.com/PX4/PX4-Autopilot/tree/935addf1d6bec6e955b
 - [Command queue depth](https://github.com/PX4/PX4-Autopilot/blob/935addf1d6bec6e955b155494a52e7eb4b750eb3/msg/versioned/VehicleCommand.msg#L226)
 - [Commander queue handling and overflow message](https://github.com/PX4/PX4-Autopilot/blob/935addf1d6bec6e955b155494a52e7eb4b750eb3/src/modules/commander/Commander.cpp#L2087-L2101)
 - [Arming and home update](https://github.com/PX4/PX4-Autopilot/blob/935addf1d6bec6e955b155494a52e7eb4b750eb3/src/modules/commander/Commander.cpp#L664-L748)
+- [Automatic disarm timing](https://github.com/PX4/PX4-Autopilot/blob/935addf1d6bec6e955b155494a52e7eb4b750eb3/src/modules/commander/Commander.cpp#L2460-L2502)
 - [Takeoff and landing as mode changes](https://github.com/PX4/PX4-Autopilot/blob/935addf1d6bec6e955b155494a52e7eb4b750eb3/src/modules/commander/Commander.cpp#L1210-L1257)
 - [Mode change rules](https://github.com/PX4/PX4-Autopilot/blob/935addf1d6bec6e955b155494a52e7eb4b750eb3/src/modules/commander/UserModeIntention.cpp#L44)
 - [Intended and effective mode, with failsafe](https://github.com/PX4/PX4-Autopilot/blob/935addf1d6bec6e955b155494a52e7eb4b750eb3/src/modules/commander/Commander.cpp#L2504-L2540)

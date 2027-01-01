@@ -186,8 +186,10 @@ See the [offline Linux lab readiness check](docs/simulation-readiness.md) for pr
 
 The legacy harness and failure adapter now exit 4 before dispatch. Historical
 procedures remain in [the acceptance record](docs/px4-acceptance.md). A
-supervised transport still needs independent stop-ordering and timing tests
-before new PX4 acceptance evidence can be collected.
+supervised transport would still need independent stop-ordering and timing tests
+before new PX4 acceptance evidence can be collected. The current proposal is
+[blocked](docs/decisions/0001-block-external-px4-transport.md) because unmodified
+PX4 cannot meet the strict stop rule.
 
 ## Phase 1 status
 
