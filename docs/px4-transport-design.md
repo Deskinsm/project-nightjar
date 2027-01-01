@@ -425,7 +425,9 @@ Nightjar's own logs cannot confirm Nightjar's claims. A trial needs:
   first disarm, which would hide a late re-arm. Changing it is a reviewed
   launch setting, applied before PX4 starts.
 - **Account for every command.** Reconcile each logged command with one
-  Nightjar handoff or recovery action. An unexplained command fails the trial.
+  Nightjar handoff, one recovery action or one
+  [predeclared injection](#unexpected-senders-ac-8). Any other command is
+  unexplained and always invalidates the trial.
 - **Check for gaps.** Lost log data or packets make the trial inconclusive.
 
 ## Acceptance criteria
@@ -442,7 +444,7 @@ These criteria restate how a future run would meet
 | AC-5 | Registry unavailable during recovery | Recovery completes without it and the final state is confirmed independently. |
 | AC-6 | Wrong identity | Dry-run, in-process, archived and legacy approvals are refused before reservation, with no message sent. |
 | AC-7 | Late or repeated command during recovery | Recovery ends landed and disarmed, confirmed independently, and stays that way for the declared observation interval. **Anything else is a failed trial, even if Nightjar reports the failure correctly.** |
-| AC-8 | Unexpected sender | A command from another source is detected and fails the trial. |
+| AC-8 | Predeclared unexpected-sender test | The protective control detects the declared injection and responds as defined in [Unexpected senders](#unexpected-senders-ac-8). No unexplained command appears. |
 
 Honest failure reporting is required, but it never turns a failed trial into a
 pass. The same applies to a trial that is ambiguous or inconclusive.
@@ -453,6 +455,48 @@ independent reviewer reconciles every trace. Repeat all cases if the commit,
 simulator, settings or host changes.
 
 **AC-2 and AC-3 cannot be claimed for any option until Q1 and Q10 are resolved.**
+
+### Unexpected senders (AC-8)
+
+A command from another sender means one of two things, depending on whether it
+was declared before the trial:
+
+| | Predeclared test | Unexplained sender |
+| --- | --- | --- |
+| What it is | A deliberate injection that tests the protective control | Any command not matched to a Nightjar handoff, a recovery action or a declared injection |
+| Where it can occur | Only in an AC-8 trial | Any trial, including an AC-8 trial |
+| Effect on the trial | Judged by the pass and fail conditions below | **Trial is invalid, always** |
+
+**Declare before the test:** the injecting process, its sender identity, the
+exact command, the number of sends, the planned timing, and the detection and
+response limits. The evaluation authorization must name the test. The injector
+runs inside the same isolated guest, uses loopback only and is not an observer.
+A declaration made or changed after the trial starts does not count.
+
+**Expected response of the protective control.** The control detects and
+contains. It cannot prevent PX4 from accepting the command. On detection, the
+host must:
+
+1. close admission and send no further gated transition
+2. start protected recovery if the vehicle may be armed or airborne
+3. record the unexpected command and report an uncertain outcome, never success
+4. stay closed until a person has reviewed the event
+
+How the host detects another sender during a run is not designed yet. It must
+be designed and reviewed before this test can be authorized.
+
+**Conditions for the predeclared test:**
+
+| Result | Conditions |
+| --- | --- |
+| Pass | The injection matches its declaration and appears in the independent records. Every response above happens within its declared limit. The vehicle ends landed and disarmed, confirmed independently. Every other command is accounted for. |
+| Fail | The injection is missed or detected late, any response is missing, a further gated transition is sent, success is reported, or the final state is not confirmed. |
+| Invalid | The injection did not occur as declared, records have gaps, or any unexplained command appears. |
+
+**An unexplained command in any trial** calls for the same protective response.
+A correct response does not rescue the trial. An invalid trial never counts as
+a pass. Keep it, report it and find the source before running another trial. An
+unexplained command cannot be relabeled as a test afterward.
 
 ## Isolation and hardware exclusion
 
@@ -588,7 +632,8 @@ requirement, isolation rule or stop guarantee.
 | Missing acknowledgement, client disconnect or host interruption | AC-4 | Host death blocked by Q2 |
 | Registry unavailable during recovery | AC-5 | Not run |
 
-AC-6 to AC-8 are additional and do not replace any case above.
+AC-6 to AC-8 are additional and do not replace any case above. An unexplained
+command invalidates a trial of any case.
 
 ### Evidence and review
 
