@@ -11,8 +11,8 @@ dispatch.
 ## The request
 
 Limit Nightjar 1.5 to what is built and tested today: policy checks, signed
-human approval, key custody, supervised dry runs, the in-process model, audit
-integrity and offline evidence review.
+approvals with an interactive review step, key custody, supervised dry runs, the
+in-process model, audit integrity and offline evidence review.
 
 **Why now.** The current checklist requires two results from an external PX4
 simulator. [Decision 0001](decisions/0001-block-external-px4-transport.md)
@@ -31,6 +31,8 @@ only if the release also stops claiming anything about external simulators.
 | Policy, approval, key custody, dry runs, in-process model, audit and evidence review | Included | Included, unchanged |
 | External PX4 control | Disabled, but acceptance evidence is **required** to publish | **Excluded.** No acceptance claim of any kind. |
 | Physical hardware | Excluded | Excluded, stated in the release notes |
+| `nightjar home snapshot` and the optional `flight` dependency | Included | **Removed or disabled before a candidate is chosen** |
+| Synthetic home for the model | Included | Included, unchanged |
 | External simulator boundary | Publication gate | Gate for any future external dispatch. Still open. |
 | Supervised PX4 acceptance | Publication gate | Gate for any future external dispatch. Still open. |
 | Independent human sign-off | Required | Required, and must also approve this scope |
@@ -59,6 +61,8 @@ only if the release also stops claiming anything about external simulators.
 ### Excluded
 
 - Any command to PX4, a flight controller or any external simulator
+- Any telemetry connection to them, once the
+  [prerequisite](#prerequisite-remove-the-external-telemetry-path) is met
 - Physical aircraft, hardware-in-the-loop and bench testing, with or without
   propellers
 - `goto` and `return_home` in the in-process model
@@ -66,23 +70,39 @@ only if the release also stops claiming anything about external simulators.
 - Distributed replay protection
 - ATAK and planner integrations beyond read-only validation and parsing
 
-### One conflict to resolve first
+### Prerequisite: remove the external telemetry path
 
-**The package can still connect to a vehicle.** `nightjar home snapshot` uses
-the optional MAVSDK dependency to read a home position. It sends no mission
-command, but:
+**Recommended before any model-only candidate is chosen:** remove or disable
+`nightjar home snapshot`, and remove the optional `flight` dependency, in a
+separate reviewed change. This proposal does not make that change.
+
+**Why.** The command uses MAVSDK to read a home position. It sends no mission
+command, but today:
 
 - `--system-address` accepts any MAVSDK address, not only loopback
 - connecting starts MAVSDK's own traffic, including heartbeats
-- no automated test covers this command
-- the model does not need it, because it supplies its own synthetic home
+- no automated test covers the command
 
-"Nightjar does not command external systems" would be accurate. "Nightjar does
-not connect to external systems" would be **false**.
+While it remains, a model-only release cannot say that it makes no external
+connection.
 
-**Recommendation:** remove or disable this command and its `flight` dependency
-in a separate reviewed change before choosing a release candidate. The
-alternative is to keep it and disclose it clearly. This proposal changes neither.
+**What the change must do**
+
+- Remove the `flight` extra from the package metadata. Leaving it in place
+  with the command disabled is not enough.
+- If the command is disabled rather than removed, it must refuse before
+  importing MAVSDK, connecting or writing a file, even when MAVSDK is
+  installed separately.
+- Add tests for the result and update the documents that mention either one.
+
+**What it must preserve.** Synthetic home support stays: `simulation_home()`,
+the home file format, the home binding in signed approvals and the live home
+check in the model. None of these needs MAVSDK.
+
+**Consequence to disclose.** The synthetic home would become the only home
+source Nightjar supplies. Its file is labelled `telemetry` because the signed
+approval format requires that value. The label does not mean that a vehicle
+supplied it.
 
 ## What the release could claim
 
@@ -92,7 +112,8 @@ automated tests and synthetic evidence. It does not mean independent review.
 | # | Supported claim | Evidence | The release must not say |
 | --- | --- | --- | --- |
 | C1 | Missions outside the schema or coded limits are refused before execution | `test_models.py`, `test_policy.py`, `test_planner.py` | That every permitted mission is safe or wanted |
-| C2 | A supervised run requires a human-signed approval bound to the exact mission, policy, home, executor and installation | `test_approve.py`, `test_registry_approval.py` | That the reviewer understood the mission |
+| C2 | A supervised run requires a valid signature from the enrolled, active signing key, bound to the exact mission, policy, home, executor and installation | `test_registry_approval.py`, `test_supervised_run.py`, `test_cli_mavsdk.py` | That the signature proves a human took part |
+| C2a | The supported `nightjar approve` workflow shows the review on a terminal and signs only after the exact reply `APPROVE` | `approve.py`, `test_approve.py`. The real prompt is **not yet tested**, as explained below. | That the host can tell whether this workflow was used, or that the reviewer understood the mission |
 | C3 | Within one intact registry, an approval is accepted at most once, including across key rotation | `test_registry_approval.py`, replay scenario | That replay is prevented after a database rollback or across installations |
 | C4 | A revoked or retired key cannot authorize a new reservation | `test_key_registry.py`, `test_registry_approval.py`, revoked-key scenario | That a stolen active key is harmless before revocation |
 | C5 | After a stop closes admission, no further gated **model** transition is accepted | `test_supervisor.py`, `test_cli_mavsdk.py`, stop scenario | Anything about PX4 or another process |
@@ -101,9 +122,35 @@ automated tests and synthetic evidence. It does not mean independent review.
 | C8 | Changes to a retained audit file are detected up to an independently kept checkpoint | `test_audit_chain.py`, `test_observatory_parity.py` | That logs are complete, or that truncation is detected without a checkpoint |
 | C9 | Dry-run and model approvals cannot be exchanged, and older approvals are refused | `test_registry_approval.py`, `test_supervised_run.py`, wrong-executor scenario | That a future executor would be safe by default |
 | C10 | The validation service enforces its request, connection and time limits, and cannot approve or execute | `test_service.py` | That it resists denial of service by local clients |
-| C11 | The release contains no supported path that commands an external system | Exclusion gate below | That it makes no external connection, unless the conflict above is resolved |
+| C11 | The installed package has no supported path that commands or connects to an external vehicle or simulator. **Not true today.** It depends on the prerequisite above. | Gate M5 | This claim in any form before M5 passes |
 
-**Required wording.** The release notes, README and package description must say
+### A valid signature is not proof of a human
+
+C2 and C2a are separate claims and must stay separate in the release notes.
+
+**What the host verifies (C2).** The host checks that the enrolled key signed
+these exact bytes. It cannot see who or what used the key. Any program holding
+the unlocked key can produce an equally valid approval. The repository's own
+[acceptance tool](../scripts/model_acceptance.py) does this with disposable
+keys and no prompt.
+
+**What the workflow adds (C2a).** Human confirmation is a property of the
+supported interactive workflow, not of the signature. `nightjar approve`
+requires a terminal and the key passphrase, displays the review, and cancels on
+any reply other than `APPROVE`. The approval records none of this. A program
+that controls a terminal and has the passphrase can also supply the reply.
+
+**What connects them.** Human approval depends on custody: a person must be the
+only one able to unlock the key, and must use the supported workflow. That is
+an operating requirement that Nightjar cannot enforce or verify.
+
+**Evidence gap.** The automated tests replace the terminal prompt with a
+stand-in. They cover what happens after a yes or no, not the prompt itself.
+Gate M4 requires evidence for the real prompt before C2a is published.
+
+### Required wording
+
+The release notes, README and package description must say
 that this is simulation-only research, that the model is not PX4 and has no
 physics, and that external PX4 acceptance is unresolved. Historical
 `v1.0.0-sim` results apply only to that release and must not support 1.5.
@@ -124,11 +171,55 @@ reviewer, date, result and evidence link, and leave missing evidence open.
 | **M1. Independent human sign-off** | Everything in the current item, including every [open review gap](release-1.5.md#open-review-gaps) and all later changes. The reviewer must also approve this scope and its claims. | Kept and extended |
 | **M2. Migration evidence** | The current [migration evidence](release-1.5.md#migration-evidence) and upgrade rehearsal, with archive verification | Kept |
 | **M3. Validation service limits** | The current item in full. An accepted risk cannot close it. | Kept |
-| **M4. Claims check** | A human compares the release notes, README, package description and documents with C1 to C11. Anything beyond them is removed. | New |
-| **M5. Exclusion check** | On the candidate: the retired launchers exit 4, only `dry-run` and `mavsdk-sim` can be provisioned, signed or reserved (the old `mavsdk` name stays readable for archives only), the built package contains no external command path, and the home snapshot conflict is resolved or disclosed. | New |
-| **M6. Final candidate** | After the version change, rerun every check on the exact merged commit: full tests, Node tests, lint, both model transports, migration and offline verification. Check the built package, tag and attachments. Any later change repeats them. | Kept, without external checks |
+| **M4. Claims check** | A human compares the release notes, README, package description and documents with C1 to C11, including C2a. Anything beyond them is removed. C2a also needs a test of the real terminal prompt, covering `APPROVE`, cancellation and a wrong reply. | New |
+| **M5. Exclusion check** | The [prerequisite](#prerequisite-remove-the-external-telemetry-path) is merged, and every [M5 check](#m5-checks) passes on the candidate and its installed package. | New |
+| **M6. Final candidate** | After the version change, rerun every check on the exact merged commit: full tests, Node tests, lint, both model transports, migration and offline verification. Check the built package, tag and attachments, including the [release designation](#release-designation). Any later change repeats them. | Kept, without external checks |
 
 AI reviews do not satisfy M1 or M4.
+
+### M5 checks
+
+Build the package from the candidate commit. Install that file in a new
+environment, outside the source checkout, and record its SHA-256. Checking the
+source alone is not enough.
+
+**In the installed package**
+
+1. The metadata lists no `flight` extra and no MAVSDK dependency, and MAVSDK
+   is not installed.
+2. `nightjar home snapshot` is absent or refuses. It opens no connection and
+   writes no file. Repeat this with MAVSDK installed separately.
+3. No installed module imports the MAVSDK SDK or opens a connection to a vehicle
+   or simulator. The loopback validation service and the local host socket are
+   the only expected network interfaces.
+4. Only `dry-run` and `mavsdk-sim` can be provisioned, signed or reserved. The
+   old `mavsdk` name remains readable for archives only.
+5. Synthetic home still works without MAVSDK: `simulation_home()` returns the
+   fixed position, and a signed model run using it completes.
+
+**In the source checkout**
+
+6. The retired launchers, which are not in the package, exit 4.
+
+Any failure keeps M5 open. Disclosure does not replace a check.
+
+## Release designation
+
+| Item | Proposed value | Status |
+| --- | --- | --- |
+| Milestone | Nightjar 1.5 | Proposed |
+| GitHub release and tag | `v1.5.0-model` | Proposed. Not created. |
+| Package version | Unchanged at `0.1.1` | Set later, in a separate reviewed change |
+
+- **The suffix is part of the meaning.** Use the full designation in the release
+  title and notes. Any future release with external simulator support needs a
+  different one.
+- **The package version cannot match the tag exactly.** `1.5.0-model` is not a
+  valid Python package version. `1.5.0` is the natural candidate. The approved
+  release record must list both values so M6 can check each.
+- **Some tools treat the suffix as a pre-release** and sort it before `1.5.0`.
+- **It is not broader than `v1.0.0-sim`.** That earlier release reported PX4
+  simulation results and this one would not. The notes must say so.
 
 ## External simulator criteria stay separate
 
@@ -154,7 +245,8 @@ for external dispatch, **word for word and still open**.
 1. An independent human records approval of this scope.
 2. A separate change moves the two external items and adds M4 and M5 to the
    release checklist.
-3. A separate change resolves the home snapshot conflict.
+3. A separate change completes the
+   [prerequisite](#prerequisite-remove-the-external-telemetry-path).
 4. A separate change sets the version and corrects the description.
 5. M1 to M6 are completed on the final commit.
 
@@ -166,7 +258,7 @@ hold.
 1. Is it acceptable to publish 1.5 without external simulator evidence, given
    the exclusions and claims above?
 2. Is any claim from C1 to C11 broader than its evidence?
-3. Should `nightjar home snapshot` be removed, or kept and disclosed?
-4. Is "1.5" the right version? The earlier `v1.0.0-sim` release reported PX4
-   simulation results and this one would not. A reader could take the higher
-   number as broader proof.
+3. Is the recommended prerequisite approved, and should the command be removed or
+   disabled?
+4. Is `v1.5.0-model` clear enough, given that `v1.0.0-sim` reported PX4 results
+   and this release would not?
