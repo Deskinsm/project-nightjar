@@ -11,4 +11,5 @@ Preserve the model-only boundary. Two choices need the project owner and
 independent human review:
 
 - Whether to study a redesign on paper or stop external PX4 work
-- How release 1.5 proceeds while its external simulator items cannot be closed
+- How release 1.5 proceeds while its external simulator items cannot be closed.
+  A [model-only scope](release-1.5-model-only-proposal.md) is proposed, not adopted.
