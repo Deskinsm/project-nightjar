@@ -1,7 +1,7 @@
 # External simulator authorization: feasibility assessment
 
-**Status: draft research for review. Nothing here is implemented or
-authorized.** External dispatch stays disabled. No requirement, isolation rule
+**Status: research record. [Decision 0001](decisions/0001-block-external-px4-transport.md)
+adopts its Q1 conclusion. Nothing here is implemented or authorized.** External dispatch stays disabled. No requirement, isolation rule
 or human approval is relaxed. If this conflicts with
 [simulator-boundary.md](simulator-boundary.md) or
 [px4-transport-design.md](px4-transport-design.md), those documents win.
@@ -241,6 +241,10 @@ the question Nightjar needs answered.
 - This was written by an AI assistant. It is not independent human review.
 
 ## Corrections needed in the merged design
+
+**Update:** both corrections have since been made, alongside
+[Decision 0001](decisions/0001-block-external-px4-transport.md). The original finding
+follows.
 
 This research found two statements in
 [px4-transport-design.md](px4-transport-design.md) that need correcting.
